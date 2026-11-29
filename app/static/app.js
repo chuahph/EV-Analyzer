@@ -765,6 +765,11 @@ setInterval(() => {
     // Away from saved places, only with the phone off the server as well.
     const phoneOff = navigator.onLine === false || Date.now() - glLiveState.recvAt >= SPOT_PHONE_OFF_MS;
     if (saidP) return why("last heard in P");
+    // Last heard standing in D, away from saved places: a light, a queue or
+    // a pick-up bay, whatever the phone's signal or GPS says (30 Nov: with
+    // both in strong signal, the camera opened at a light once this check
+    // only ran with the phone offline).
+    if (v <= 0 && !near) return why(`last heard stopped in ${nw.gear_raw || nw.shift || "gear"} (a light or a queue)`);
     // The phone keeps a weak signal in many car parks (30 Nov: no photo
     // after the phone-offline rule), so with the phone still online its own
     // GPS decides: none under a roof is a car park, a clear fix is the road.
@@ -775,7 +780,7 @@ setInterval(() => {
       if (g.state === "open") return why(`only the car's signal is gone; phone GPS clear (±${g.acc} m${g.moving ? ", moving" : ""}): on the road`);
       if (g.state === "noperm" && quiet < SPOT_SKY_WAIT_S) return why(`only the car's signal is gone, phone GPS not allowed: waiting ${SPOT_SKY_WAIT_S} s (longer than a light)`);
       sky = g.state === "noperm" ? `, quiet ${SPOT_SKY_WAIT_S} s+` : `, phone GPS ${g.acc ? "weak ±" + g.acc + " m" : "lost"} (under a roof)`;
-    } else if (v <= 0 && !saidP && !near) return why(`last heard stopped in ${nw.gear_raw || nw.shift || "gear"} (a light or a queue)`);
+    }
     spotAuto.lastWhy = null;
     spotLog(`no signal ${Math.round(quiet)} s, last ${Math.round(v)} km/h ${nw.shift || "?"}${near ? " near " + near : ""}${phoneOff ? ", phone offline too" : sky}: camera on, photo once it stops`);
     spotAuto.armed = false;
