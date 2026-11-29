@@ -688,7 +688,14 @@ function spotNearPlace(lat, lon) {
 }
 setInterval(() => {
   try {
-    if (STATIC_MODE || spotAuto.run) return;
+    if (STATIC_MODE) return;
+    // A camera run that never finished (it is never meant to pass 3 min:
+    // the still watch gives up at 2): ended, so it cannot hold Auto Spot off
+    // for the rest of the visit without a word.
+    if (spotAuto.run) {
+      if (spotAuto.run.at && Date.now() - spotAuto.run.at > 180000) spotAutoStop("Camera run stuck over 3 min: ended");
+      return;
+    }
     const L = glLiveState.data, nw = (L && L.now) || {};
     if (nw.age_sec == null || !glLiveState.recvAt) return;
     const quiet = +nw.age_sec + (Date.now() - glLiveState.recvAt) / 1000;
@@ -752,9 +759,15 @@ async function spotAutoRun(retake, notView) {
   box.innerHTML = `<video playsinline muted autoplay></video>
     <div class="spa-bar"><b>📷 Auto Spot</b><span class="spa-msg">${still ? "No signal from the car · photo once it stops" : "Starting camera…"}</span>
     <button type="button" data-spa="cancel">Cancel</button></div>`;
+  run.at = Date.now();
   try {
-    run.stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+    // Not answered in 12 s (an iPhone permission prompt left open, or the
+    // camera never starting): given up, so Auto Spot is free for the next
+    // park instead of waiting on it for the rest of the visit.
+    const ask = navigator.mediaDevices.getUserMedia({ audio: false,
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    run.stream = await Promise.race([ask, new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("no answer in 12 s"), { name: "Timeout" })), 12000))]);
+    if (spotAuto.run !== run) { run.stream.getTracks().forEach((t) => t.stop()); return; }
   } catch (e) {
     spotLog(`camera failed: ${(e && (e.name || e.message)) || e}`);
     spotAutoStop(e && e.name === "NotAllowedError" ? "Camera not allowed: tap 📷 Spot instead" : "No camera: tap 📷 Spot instead", 6000);
@@ -774,39 +787,87 @@ async function spotAutoRun(retake, notView) {
   step();
 }
 // With no P from the car: the camera looks out of the windscreen, and the
-// picture stops changing only when the car stops. Small grey frames are
-// compared four times a second; still for SPOT_STILL_MS, the photo is taken.
-// Never still within SPOT_STILL_GIVEUP_MS: the camera closes.
-const SPOT_STILL_MS = 3000, SPOT_STILL_GIVEUP_MS = 120000, SPOT_STILL_DIFF = 7;
+// picture stops changing only when the car stops. A coarse grid of the
+// picture (16 x 12) is compared four times a second by its pattern, not its
+// brightness (spotGridMatch), so the flicker of a car park's lights and the
+// camera's exposure stepping in the dark do not read as movement; still for
+// SPOT_STILL_MS, the photo is taken.
+// The last seconds of frames are kept: the phone lifted out of its mount
+// (stopped, leaving) saves the frame from before it was lifted, the bay;
+// never still within SPOT_STILL_GIVEUP_MS, the photo is taken anyway.
+const SPOT_STILL_MS = 3000, SPOT_STILL_GIVEUP_MS = 120000, SPOT_STILL_MATCH = 0.95;
+function spotGrid(g, v) {
+  g.drawImage(v, 0, 0, 16, 12);
+  const px = g.getImageData(0, 0, 16, 12).data, out = new Float32Array(192);
+  let m = 0;
+  for (let i = 0; i < 192; i++) { out[i] = (px[i * 4] + px[i * 4 + 1] * 2 + px[i * 4 + 2]) / 4; m += out[i]; }
+  m /= 192;
+  for (let i = 0; i < 192; i++) out[i] -= m;
+  return out;
+}
+// How alike two grids are in pattern, whatever their brightness or contrast:
+// 1 the same view, about 0 or below another. Measured on a simulated car
+// park: lights flickering and exposure stepping 0.98-1.00, driving -0.2 to
+// 0.2. A view with no pattern at all (dark) counts as the same.
+function spotGridMatch(a, b) {
+  let sa = 0, sb = 0, sab = 0;
+  for (let i = 0; i < 192; i++) { sa += a[i] * a[i]; sb += b[i] * b[i]; sab += a[i] * b[i]; }
+  if (sa / 192 < 4 && sb / 192 < 4) return 1;
+  return sab / Math.sqrt(sa * sb || 1);
+}
 function spotStillWatch(run, v, msg) {
-  const c = document.createElement("canvas"); c.width = 64; c.height = 48;
+  const c = document.createElement("canvas"); c.width = 16; c.height = 12;
   const g = c.getContext("2d", { willReadFrequently: true });
-  let prev = null, stillSince = 0;
+  let prev = null, stillSince = 0, best = -Infinity, lastKeep = 0;
+  const kept = [];   // [{t, canvas}], the last few seconds, one a second
   const t0 = Date.now();
+  const keepFrame = () => {
+    const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight));
+    const f = document.createElement("canvas");
+    f.width = Math.round(v.videoWidth * k); f.height = Math.round(v.videoHeight * k);
+    f.getContext("2d").drawImage(v, 0, 0, f.width, f.height);
+    kept.push({ t: Date.now(), canvas: f });
+    while (kept.length > 5) kept.shift();
+  };
+  const finish = (src, why) => {
+    if (run.notView) {
+      let th = null;
+      try { th = spotThumb(src); } catch (_) { /* no thumb */ }
+      if (th && spotThumbDiff(th, run.notView) < SPOT_SAME_DIFF) {
+        spotAutoStop("Same view as the last photo: car not moved, none taken", 3000);
+        return;
+      }
+    }
+    spotLog(why);
+    spotAutoSnap(run, v, src === v ? null : src);
+  };
   const look = () => {
     if (spotAuto.run !== run) return;
-    if (Date.now() - t0 > SPOT_STILL_GIVEUP_MS) { spotAutoStop("Car kept moving: no photo. Tap 📷 Spot when parked.", 5000); return; }
-    if (!spotMounted()) { spotAutoStop("Phone taken out of its mount: no photo", 3000); return; }
+    const vis = best === -Infinity ? "-" : best.toFixed(2);
+    if (!spotMounted()) {
+      // Lifted out of the mount: the car has stopped and you are leaving.
+      // The frame from a moment before is the view through the windscreen.
+      const before = kept.filter((f) => f.t <= Date.now() - 1500).pop() || kept[0];
+      if (before) { finish(before.canvas, `phone lifted out of its mount: photo from ${((Date.now() - before.t) / 1000).toFixed(1)} s before (best match ${vis})`); return; }
+      spotAutoStop("Phone taken out of its mount before the camera had a picture: no photo", 3000);
+      return;
+    }
+    if (Date.now() - t0 > SPOT_STILL_GIVEUP_MS) {
+      if (v.videoWidth) { finish(v, `view never still in 2 min (best match ${vis}, still is ${SPOT_STILL_MATCH} or more): photo taken anyway`); return; }
+      spotAutoStop("Camera gave no picture in 2 min: no photo. Tap 📷 Spot.", 5000);
+      return;
+    }
     if (v.videoWidth) {
-      g.drawImage(v, 0, 0, 64, 48);
-      const px = g.getImageData(0, 0, 64, 48).data;
-      const cur = new Uint8Array(64 * 48);
-      for (let i = 0; i < cur.length; i++) cur[i] = (px[i * 4] + px[i * 4 + 1] * 2 + px[i * 4 + 2]) >> 2;
+      if (Date.now() - lastKeep >= 1000) { lastKeep = Date.now(); try { keepFrame(); } catch (_) { /* skip */ } }
+      const cur = spotGrid(g, v);
       if (prev) {
-        let d = 0;
-        for (let i = 0; i < cur.length; i++) d += Math.abs(cur[i] - prev[i]);
-        d /= cur.length;
-        if (d < SPOT_STILL_DIFF) {
+        const d = spotGridMatch(cur, prev);
+        if (d > best) best = d;
+        if (d >= SPOT_STILL_MATCH) {
           if (!stillSince) stillSince = Date.now();
           const left = Math.ceil((SPOT_STILL_MS - (Date.now() - stillSince)) / 1000);
           msg.textContent = left > 0 ? `Stopped · photo in ${left}…` : "Stopped";
-          if (Date.now() - stillSince >= SPOT_STILL_MS) {
-            if (run.notView && spotThumbDiff(cur, run.notView) < SPOT_SAME_DIFF) {
-              spotAutoStop("Same view as the last photo: car not moved, none taken", 3000);
-              return;
-            }
-            spotAutoSnap(run, v); return;
-          }
+          if (Date.now() - stillSince >= SPOT_STILL_MS) { finish(v, `view still for 3 s (match ${d.toFixed(2)})`); return; }
         } else { stillSince = 0; msg.textContent = "No signal from the car · photo once it stops"; }
       }
       prev = cur;
@@ -815,16 +876,18 @@ function spotStillWatch(run, v, msg) {
   };
   look();
 }
-async function spotAutoSnap(run, v) {
+async function spotAutoSnap(run, v, frame) {
+  // frame: a kept earlier frame (a canvas) to save instead of the camera now.
   const box = spotAutoBox(), msg = box.querySelector(".spa-msg");
-  const w = v.videoWidth, hgt = v.videoHeight;
+  const src = frame || v;
+  const w = frame ? frame.width : v.videoWidth, hgt = frame ? frame.height : v.videoHeight;
   if (!w || !hgt) { spotAutoStop("Camera gave no picture: tap 📷 Spot", 6000); return; }
   const k = Math.min(1, 1600 / Math.max(w, hgt));
   const c = document.createElement("canvas");
   c.width = Math.round(w * k); c.height = Math.round(hgt * k);
-  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
   let thumb = null;
-  try { thumb = spotThumb(v); } catch (_) { /* no thumb: no same-spot check */ }
+  try { thumb = spotThumb(src); } catch (_) { /* no thumb: no same-spot check */ }
   spotAutoRelease(run);
   msg.textContent = "Saving…";
   const meta = spotMeta();
