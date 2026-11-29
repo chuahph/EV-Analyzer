@@ -626,7 +626,13 @@ function spotAutoTick(L) {
   const saidP = nw.gear_raw === undefined ? nw.shift === "P" : nw.gear_raw === "ShiftStateP";
   const gear = !fresh ? null : nw.shift === "P" && !saidP ? null : nw.shift;
   const moving = (+nw.speed_kmh || 0) > 0;
-  if ((gear && gear !== "P") || (fresh && moving)) { spotAuto.armed = true; spotAuto.pSince = 0; }
+  // Armed by the car heard driving NOW (a reading under 15 s old, newer than
+  // the last camera run): the last reading resent while the car is quiet
+  // (D, up to 90 s old) re-armed it, and near home the no-signal camera
+  // took a photo every ~10 s (29 Nov, in test).
+  const heardAt = nw.ts ? +nw.ts * 1000 : Date.now() - (+nw.age_sec || 0) * 1000;
+  const heardNow = nw.age_sec != null && nw.age_sec < 15 && heardAt > (spotAuto.lastRunAt || 0);
+  if (heardNow && ((gear && gear !== "P") || moving)) { spotAuto.armed = true; spotAuto.pSince = 0; }
   if (spotAuto.run) {
     // The ask box (no signal) closes once the car is heard again, driving.
     const heard = nw.age_sec != null && nw.age_sec < 15;
@@ -665,7 +671,9 @@ const SPOT_QUIET_S = 30, SPOT_CRAWL_KMH = 40;
 // with no signal: going quiet near one is arriving at its car park, even when
 // the car was last heard stopped (the barrier before the ramp), which away
 // from them reads as a light (24 Nov: no photo at home after a barrier stop).
-const SPOT_PLACE_KM = 0.4;
+// The phone counts as off the server with nothing from it this long (the
+// live stream sends at least every 15 s).
+const SPOT_PLACE_KM = 0.25, SPOT_PHONE_OFF_MS = 20000;
 function spotPlaces() {
   let c = null;
   try { c = JSON.parse(localStorage.getItem("spotPlaces") || "null"); } catch (_) { /* private mode */ }
@@ -731,10 +739,16 @@ setInterval(() => {
     // Last heard standing in D: a light or a queue. The car can go quiet
     // there too, and the still view then took a photo at the light (24 Nov).
     const near = spotNearPlace(nw.lat, nw.lon);
+    // The phone's own signal: underground it goes too, while on the road it
+    // is only the car's that drops out (its modem is weaker), and the camera
+    // then waited through the drive and photographed a light in D (29 Nov).
+    // Away from saved places, only with the phone off the server as well.
+    const phoneOff = navigator.onLine === false || Date.now() - glLiveState.recvAt >= SPOT_PHONE_OFF_MS;
+    if (!phoneOff && !near) return why("only the car's signal is gone, the phone's is not (on the road, not a car park)");
     if (v <= 0 && !saidP && !near) return why(`last heard stopped in ${nw.gear_raw || nw.shift || "gear"} (a light or a queue)`);
     if (saidP) return why("last heard in P");
     spotAuto.lastWhy = null;
-    spotLog(`no signal ${Math.round(quiet)} s, last ${Math.round(v)} km/h ${nw.shift || "?"}${near ? " near " + near : ""}: camera on, photo once it stops`);
+    spotLog(`no signal ${Math.round(quiet)} s, last ${Math.round(v)} km/h ${nw.shift || "?"}${near ? " near " + near : ""}${phoneOff ? ", phone offline too" : ""}: camera on, photo once it stops`);
     spotAuto.armed = false;
     spotAutoRun("still");
   } catch (_) { /* never in the way of the live page */ }
@@ -755,6 +769,7 @@ async function spotAutoRun(retake, notView) {
   const still = retake === "still";
   const run = { stream: null, timer: 0, n: SPOT_AUTO_COUNT, id: null, manual: !!retake, still, notView: notView || null };
   spotAuto.run = run;
+  spotAuto.lastRunAt = Date.now();
   box.className = "on";
   box.innerHTML = `<video playsinline muted autoplay></video>
     <div class="spa-bar"><b>📷 Auto Spot</b><span class="spa-msg">${still ? "No signal from the car · photo once it stops" : "Starting camera…"}</span>
