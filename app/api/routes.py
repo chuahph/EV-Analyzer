@@ -16968,6 +16968,12 @@ def _live_mem_fold_locked(vin: str, created_at, fields: dict) -> None:
         if ts and ts < kt.get(k, 0.0):
             continue
         if v is None:
+            # Invalid speed: the car's word as it comes to a stop (often in
+            # place of 0), so the last speed it sent stays at a crawl. Noted
+            # for Auto Spot only (a light is not a car park); the gauge and
+            # the drive keep the speed as they had it.
+            if k == "VehicleSpeed" and ts:
+                car["_spd_inv"] = ts
             # Invalid: for the navigation fields, the route has ended.
             if k in _LIVE_NAV_KEYS and k in car:
                 car.pop(k, None)
@@ -16998,6 +17004,8 @@ def _live_mem_fold_locked(vin: str, created_at, fields: dict) -> None:
                 odo = car.get("Odometer")
             car["_nav_odo"] = float(odo) if odo is not None else None
         car[k] = v
+        if k == "VehicleSpeed" and (not ts or ts >= float(car.get("_spd_inv") or 0.0)):
+            car.pop("_spd_inv", None)
         if k == "RouteLine":
             # Its tag, kept here so the page's answer never has to copy or
             # hash the route itself (tens of kB on a long trip) every second.
@@ -17267,6 +17275,9 @@ def _live_payload(vin: str | None, capacity_kwh: float | None) -> dict:
         # heard gear as P, which is right for ending a drive but is not the
         # car saying Park (Auto Spot took a photo at a light in D, 24 Nov).
         "gear_raw": car.get("Gear") if isinstance(car.get("Gear"), str) else None,
+        # The car's newest speed reading was invalid (stopping): Auto Spot
+        # reads the car as standing, the gauge is left as it was.
+        "speed_inv": bool(car.get("_spd_inv")),
         "odo_km": snap.get("odo_km"), "energy_kwh": snap.get("energy_kwh"),
         "battery_level": snap.get("battery_level"), "soc": snap.get("soc"),
         "range_km": snap.get("range_km"), "out_temp": snap.get("out_temp"),

@@ -3842,3 +3842,4 @@ body.gl-dim #spot-auto { opacity: 1; filter: none; }
 .gl-osm-dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(1.25) contrast(.9) saturate(.8); }
 .gl-dim .gl-map-leaflet.gl-osm-dark .leaflet-tile-pane,
 .gl-dim .gl-osm-dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.62) contrast(.85) saturate(.5); }
+.spot-loc { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }

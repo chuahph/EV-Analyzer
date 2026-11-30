@@ -8128,7 +8128,8 @@ def test_the_sentry_index_answers_the_same_from_two_columns_as_from_whole_rows(s
     session.add(car)
     session.flush()
 
-    base = datetime(2026, 9, 1, 8, 0)
+    # Recent, inside SENTRY_HISTORY_DAYS (a fixed 1 Sep fell out of it on 30 Nov).
+    base = (datetime.now() - _td(days=10)).replace(hour=8, minute=0, second=0, microsecond=0)
     # Armed, then not, then unknown, then armed again — and deliberately
     # inserted out of order, because the index promises sorted answers and the
     # new one takes that ordering from the query rather than doing it itself.
@@ -14964,5 +14965,30 @@ def test_live_now_carries_the_gear_as_the_car_sent_it():
         assert now["shift"] == "P" and now["gear_raw"] == "ShiftStateInvalid"
         routes_mod._live_mem_fold(vin, at(9), {"Gear": "ShiftStateP"})
         assert routes_mod._live_payload(vin, 68.3)["now"]["gear_raw"] == "ShiftStateP"
+    finally:
+        routes_mod._LIVE_MEM.pop(vin, None)
+
+
+def test_live_now_marks_an_invalid_speed_for_auto_spot():
+    """Tesla can follow the last speed with an invalid reading as the car
+    stops: the gauge keeps its speed, speed_inv tells Auto Spot it stands,
+    and the next real speed clears it."""
+    from datetime import datetime as _dtm, timedelta as _td, timezone as _tz
+    from app.api import routes as routes_mod
+
+    vin = "TESTSPEEDINV0001"
+    t0 = _dtm.now(_tz.utc) - _td(seconds=30)
+    at = lambda d: (t0 + _td(seconds=d)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        routes_mod._LIVE_MEM.pop(vin, None)
+        routes_mod._live_mem_fold(vin, at(0), {"Gear": "ShiftStateD", "VehicleSpeed": 2.5})
+        assert routes_mod._live_payload(vin, 68.3)["now"]["speed_inv"] is False
+        routes_mod._live_mem_fold(vin, at(2), {"VehicleSpeed": {"invalid": True}})
+        now = routes_mod._live_payload(vin, 68.3)["now"]
+        assert now["speed_inv"] is True and now["speed_kmh"] > 0
+        routes_mod._live_mem_fold(vin, at(1), {"VehicleSpeed": 3.0})   # older: ignored
+        assert routes_mod._live_payload(vin, 68.3)["now"]["speed_inv"] is True
+        routes_mod._live_mem_fold(vin, at(6), {"VehicleSpeed": 10.0})
+        assert routes_mod._live_payload(vin, 68.3)["now"]["speed_inv"] is False
     finally:
         routes_mod._LIVE_MEM.pop(vin, None)
