@@ -7641,10 +7641,12 @@ window.gm_authFailure = glMapGoogleFailed;
 // no traffic): a battery choice made on the Live page, kept on the phone.
 // 23 Nov: 36 min of Live on a map that drew almost nothing cost 2%
 // (about 3.3%/h) against about 5-6%/h with Google's.
-// Saver unless Google is chosen (the default since 24 Nov).
-function glMapSaver() { return glPref("glMapEngine", "saver") === "saver"; }
+// Google unless Saver is chosen (the default again since 3 Dec; Saver was
+// the default from 24 Nov). A new key, so a phone left on Saver by the old
+// default, or a test tap, starts on Google once; the chip still switches.
+function glMapSaver() { return glPref("glMapEng", "google") === "saver"; }
 function glMapEngineSet(saver) {
-  glSave("glMapEngine", saver ? "saver" : "google");
+  glSave("glMapEng", saver ? "saver" : "google");
   if (GL_MAP.host) GL_MAP.host.remove();
   GL_MAP.host = null; GL_MAP.eng = null; GL_MAP.kind = null; GL_MAP.zoomKey = null; GL_MAP.routeV = null; GL_ZOOM.cur = null;
   glMapRedraw();
