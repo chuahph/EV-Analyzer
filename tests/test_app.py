@@ -7888,7 +7888,8 @@ def test_sentry_idle_is_not_armed(session):
     car = Vehicle(name="Mine", vin="IDLEVIN000000001")
     session.add(car)
     session.flush()
-    base = datetime(2026, 9, 1, 20, 0)
+    # Recent, inside SENTRY_HISTORY_DAYS (a fixed 1 Sep fell out of it).
+    base = (datetime.now() - _td(days=10)).replace(hour=20, minute=0, second=0, microsecond=0)
     # A park at home: Sentry on, never arms. Every reading says Idle, and the
     # boolean beside it says true — which is what the car reports and what
     # the old reading of it got wrong.

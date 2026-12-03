@@ -3614,8 +3614,8 @@ def test_repair_split_trip_cuts_one_row_into_the_two_journeys_it_was():
         with TestClient(app) as client:
             with SessionLocal() as s:
                 d = s.query(Drive).order_by(Drive.id).first()
-                d.start_time = datetime.fromisoformat("2026-08-10T19:33")
-                d.end_time = datetime.fromisoformat("2026-08-10T20:07")
+                d.start_time = datetime.fromisoformat("2024-08-10T19:33")
+                d.end_time = datetime.fromisoformat("2024-08-10T20:07")
                 d.start_odo_km, d.end_odo_km = 29432.359, 29448.024
                 d.distance_km, d.energy_used_kwh = 15.7, 0.88
                 d.duration_min, d.avg_speed_kmh = 34.0, 28.0
@@ -3639,16 +3639,17 @@ def test_repair_split_trip_cuts_one_row_into_the_two_journeys_it_was():
             # Times out of order are refused rather than silently reordered.
             assert client.get("/api/repair-split-trip", params={
                 "drive_id": did, "boundary_odo_km": 29436.724,
-                "first_start": "2026-08-10T16:40", "first_end": "2026-08-10T16:20",
+                "first_start": "2024-08-10T16:40", "first_end": "2024-08-10T16:20",
             }).status_code == 409
 
             params = {
                 "drive_id": did, "boundary_odo_km": 29436.724,
-                "first_start": "2026-08-10T16:40", "first_end": "2026-08-10T16:55",
-                "second_start": "2026-08-10T19:43",
+                "first_start": "2024-08-10T16:40", "first_end": "2024-08-10T16:55",
+                "second_start": "2024-08-10T19:43",
                 "boundary_coords": "5.3428, 100.3106",
             }
             body = client.get("/api/repair-split-trip", params=params).json()
+            assert "applied" in body, body
             assert body["applied"] is False
             one, two = body["legs"]
             assert one["distance_km"] == 4.4 and two["distance_km"] == 11.3
@@ -3678,8 +3679,8 @@ def test_repair_split_trip_cuts_one_row_into_the_two_journeys_it_was():
                 assert a.end_location == b.start_location == "Home"
                 assert a.start_location == "Office"
                 assert b.end_location == "Penang Retirement Resort"
-                assert a.start_time.isoformat(timespec="minutes") == "2026-08-10T16:40"
-                assert b.end_time.isoformat(timespec="minutes") == "2026-08-10T20:07"
+                assert a.start_time.isoformat(timespec="minutes") == "2024-08-10T16:40"
+                assert b.end_time.isoformat(timespec="minutes") == "2024-08-10T20:07"
                 # A leg that was never watched must not report a SoC drop that
                 # would read as its consumption.
                 assert a.start_soc == a.end_soc
