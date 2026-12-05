@@ -531,7 +531,10 @@ async function spotOpen(id) {
 // saved like a Spot photo. Once per park; off again until the car is driven.
 // A web page cannot press the camera button, but with camera permission it
 // can take a frame from the camera's live picture.
-const SPOT_AUTO_P_MS = 3000, SPOT_AUTO_COUNT = 3, SPOT_AUTO_OK_S = 3;
+// Photo 1 s after the camera starts and closed (OK) 1 s after it is saved
+// (both 3 s until 5 Dec); the 3 s in P before it stays, so a P passed
+// through on the way to R or D opens no camera.
+const SPOT_AUTO_P_MS = 3000, SPOT_AUTO_COUNT = 1, SPOT_AUTO_OK_S = 1;
 const spotAuto = { _armed: false, pSince: 0, run: null,
   // Driven since the last photo. Kept on the phone for 30 min, so the app
   // reopened or reloaded underground (no signal, no fresh reading to arm
