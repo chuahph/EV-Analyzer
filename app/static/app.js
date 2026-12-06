@@ -527,14 +527,19 @@ async function spotOpen(id) {
 // Once the car has been driven and then sits in P (P only: never a stop in
 // D, however long) for SPOT_AUTO_P_MS with the
 // app open, the phone's back camera (facing out through the windscreen in its
-// mount) is switched on in a small box, counts down and takes one frame,
+// mount) is switched on in a small box, waits for it to focus and takes one frame,
 // saved like a Spot photo. Once per park; off again until the car is driven.
 // A web page cannot press the camera button, but with camera permission it
 // can take a frame from the camera's live picture.
-// Photo 1 s after the camera starts and closed (OK) 1 s after it is saved
-// (both 3 s until 5 Dec); the 3 s in P before it stays, so a P passed
-// through on the way to R or D opens no camera.
-const SPOT_AUTO_P_MS = 3000, SPOT_AUTO_COUNT = 1, SPOT_AUTO_OK_S = 1;
+// 3 s in P (a P passed through on the way to R or D opens no camera), then
+// the photo as soon as the camera has focused and set its exposure (no
+// countdown since 6 Dec: a fixed 1 s could catch it still hunting), and
+// closed (OK) 2 s after it is saved.
+const SPOT_AUTO_P_MS = 3000, SPOT_AUTO_OK_S = 2;
+// Focused: sharpness and brightness of a small picture both steady (within
+// SPOT_FOCUS_TOL) over two looks SPOT_FOCUS_STEP_MS apart, from
+// SPOT_FOCUS_MIN_MS after the picture starts; taken anyway at SPOT_FOCUS_MAX_MS.
+const SPOT_FOCUS_STEP_MS = 150, SPOT_FOCUS_MIN_MS = 400, SPOT_FOCUS_MAX_MS = 3000, SPOT_FOCUS_TOL = 0.04;
 const spotAuto = { _armed: false, pSince: 0, run: null,
   // Driven since the last photo. Kept on the phone for 30 min, so the app
   // reopened or reloaded underground (no signal, no fresh reading to arm
@@ -838,7 +843,7 @@ function spotAutoBox() {
 async function spotAutoRun(retake, notView) {
   const box = spotAutoBox();
   const still = retake === "still";
-  const run = { stream: null, timer: 0, n: SPOT_AUTO_COUNT, id: null, manual: !!retake, still, notView: notView || null };
+  const run = { stream: null, timer: 0, id: null, manual: !!retake, still, notView: notView || null };
   spotAuto.run = run;
   spotAuto.lastRunAt = Date.now();
   box.className = "on";
@@ -865,12 +870,7 @@ async function spotAutoRun(retake, notView) {
   try { await v.play(); } catch (_) { /* autoplay of a muted inline stream is allowed */ }
   const msg = box.querySelector(".spa-msg");
   if (still) { spotStillWatch(run, v, msg); return; }
-  const step = () => {
-    if (spotAuto.run !== run) return;
-    if (run.n > 0) { msg.textContent = `Photo in ${run.n}…`; run.n--; run.timer = setTimeout(step, 1000); return; }
-    spotAutoSnap(run, v);
-  };
-  step();
+  spotFocusWatch(run, v, msg);
 }
 // With no P from the car: the camera looks out of the windscreen, and the
 // picture stops changing only when the car stops. A coarse grid of the
@@ -882,6 +882,49 @@ async function spotAutoRun(retake, notView) {
 // (stopped, leaving) saves the frame from before it was lifted, the bay;
 // never still within SPOT_STILL_GIVEUP_MS, the photo is taken anyway.
 const SPOT_STILL_MS = 3000, SPOT_STILL_GIVEUP_MS = 120000, SPOT_STILL_MATCH = 0.95;
+// Waits for the camera to settle, then takes the photo (spotAutoSnap).
+function spotFocusWatch(run, v, msg) {
+  // Ask for continuous focus where the camera lets a page choose; ignored
+  // where it does not (iPhone focuses by itself).
+  try {
+    const tr = run.stream && run.stream.getVideoTracks()[0];
+    const caps = tr && tr.getCapabilities ? tr.getCapabilities() : {};
+    if (caps.focusMode && caps.focusMode.includes("continuous")) tr.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+  } catch (_) { /* not offered */ }
+  const c = document.createElement("canvas"); c.width = 64; c.height = 48;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  const t0 = Date.now();
+  let prev = null, steady = 0;
+  if (msg) msg.textContent = "Focusing…";
+  const look = () => {
+    if (spotAuto.run !== run) return;
+    const age = Date.now() - t0;
+    let cur = null;
+    if (v.videoWidth && v.readyState >= 2) {
+      g.drawImage(v, 0, 0, 64, 48);
+      const px = g.getImageData(0, 0, 64, 48).data;
+      let lum = 0, sharp = 0, last = 0;
+      for (let i = 0; i < 64 * 48; i++) {
+        const y = (px[i * 4] + px[i * 4 + 1] * 2 + px[i * 4 + 2]) / 4;
+        lum += y;
+        if (i % 64) sharp += Math.abs(y - last);
+        last = y;
+      }
+      cur = { lum: lum / 3072, sharp: sharp / 3024 };
+    }
+    const near = (a, b) => Math.abs(a - b) <= SPOT_FOCUS_TOL * Math.max(Math.abs(b), 1);
+    if (cur && prev && near(cur.lum, prev.lum) && near(cur.sharp, prev.sharp)) steady++;
+    else steady = 0;
+    prev = cur;
+    if ((cur && age >= SPOT_FOCUS_MIN_MS && steady >= 2) || age >= SPOT_FOCUS_MAX_MS) {
+      spotLog(`photo after ${(age / 1000).toFixed(1)} s ${steady >= 2 ? "(camera settled)" : "(camera still adjusting: taken anyway)"}`);
+      spotAutoSnap(run, v);
+      return;
+    }
+    run.timer = setTimeout(look, SPOT_FOCUS_STEP_MS);
+  };
+  look();
+}
 function spotGrid(g, v) {
   g.drawImage(v, 0, 0, 16, 12);
   const px = g.getImageData(0, 0, 16, 12).data, out = new Float32Array(192);
