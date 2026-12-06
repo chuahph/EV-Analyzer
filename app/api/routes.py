@@ -16536,6 +16536,8 @@ _LIVE_MEM: dict[str, dict] = {}
 # the car's own "Current Drive" runs on through a wait in P until it powers
 # down, which the stored trip machine allows the same 15 minutes for.
 LIVE_TRIP_PARK_END_SEC = sync_mod.PARK_END_MIN * 60.0
+# Standing this long, the stored trip closed, the gear still D: a lost P.
+LIVE_STALE_GEAR_SEC = 180.0
 _LIVE_KEYS = ("ts", "odo_km", "energy_kwh", "soc", "range_km", "battery_level")
 
 
@@ -16921,6 +16923,24 @@ def _live_align_to_shadows(shadows: dict) -> None:
                 car.pop("_go", None)
                 car.pop("_stop", None)
                 print(f"[live] {vin[-6:]} drive closed: the stored trip has ended", flush=True)
+            elif (car.get("_zero_since") is not None and float(go.get("max_speed") or 0.0) > 0.0
+                  and float(car.get("_t") or 0.0) - float(car["_zero_since"]) >= LIVE_STALE_GEAR_SEC):
+                # No stored trip open and the car standing still for minutes,
+                # with the gear still reading D: its P was lost (signal gone
+                # in the car park) and it stayed awake. The stored machine
+                # ended the trip (the car's BMS, or the wait); without this the
+                # page ran on from 13:07 into the 18:20 drive (6 Dec).
+                # Not queued for the saved trip (_live_finish): its summed
+                # energy would carry the hours standing awake.
+                car.pop("_go", None)
+                car.pop("_stop", None)
+                car.pop("_lastgap", None)
+                car.pop("_exited", None)
+                snap = _live_snapshot(car, float(car.get("_t") or 0.0))
+                car["_park"] = {k: snap.get(k) for k in _LIVE_KEYS}
+                print(f"[live] {vin[-6:]} drive closed: the stored trip has ended and the car "
+                      f"has stood still {float(car.get('_t') or 0.0) - float(car['_zero_since']):.0f}s "
+                      f"in {car.get('Gear')}", flush=True)
 
 
 def _live_note_exit(vin: str, car: dict, ts: float) -> None:
@@ -17038,7 +17058,21 @@ def _live_mem_fold_locked(vin: str, created_at, fields: dict) -> None:
     snap = _live_snapshot(car, stamp)
     speed = float(snap.get("speed_kmh") or 0.0)
     moving = (snap.get("shift") or "P") != "P" or speed > 0.0
+    # Standing (speed 0, or the car's invalid speed as it stops), whatever the
+    # gear reads: with a P lost on the way into a car park the gear stays D
+    # for hours (6 Dec: "drive since 13:07", 332 min, against the car's own
+    # 20 min). See _live_align_to_shadows.
+    if speed <= 0.0 or car.get("_spd_inv"):
+        car.setdefault("_zero_since", stamp)
+    else:
+        car.pop("_zero_since", None)
     go = car.get("_go")
+    # A drive begins on motion or on a gear change the car has just sent, not
+    # on a gear it said hours ago: once a drive is closed over a stale D, the
+    # car standing in it must not open the next one.
+    if (moving and go is None and not (speed > 0.0 and not car.get("_spd_inv"))
+            and fields.get("Gear") is None):
+        moving = False
     if go is not None and prev_t and stamp - prev_t > LIVE_TRIP_PARK_END_SEC:
         # The car sent nothing for longer than a wait in Park may last (it
         # slept or lost its network): that drive ended when the records

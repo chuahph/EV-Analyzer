@@ -14993,3 +14993,56 @@ def test_live_now_marks_an_invalid_speed_for_auto_spot():
         assert routes_mod._live_payload(vin, 68.3)["now"]["speed_inv"] is False
     finally:
         routes_mod._LIVE_MEM.pop(vin, None)
+
+
+def test_live_drive_closes_over_a_lost_p_and_the_next_starts_fresh():
+    """6 Dec: the car's P was lost on parking and it stayed awake, so the
+    gear read D for hours and the page showed 'drive since 13:07', 332 min,
+    12 km, while the car's Current Drive was 20 min and 5.5 km. Once the
+    stored trip has ended and the car has stood still, the live drive closes;
+    standing on in the stale D opens nothing; moving off opens a new one."""
+    import time as _t
+    from datetime import datetime, timezone
+
+    from app.api import routes
+
+    def at(sec):
+        return datetime.fromtimestamp(_t.time() + sec, timezone.utc).isoformat()
+
+    routes._LIVE_MEM.clear()
+    try:
+        vin = "VLOSTP0000001"
+        # Driving 13:07-ish, then standing in a D that is never followed by P,
+        # the car awake and sending pack readings every 30 s.
+        for i in range(20):
+            routes._live_mem_fold(vin, at(-3000 + i * 10), {"Gear": "ShiftStateD", "VehicleSpeed": 30.0,
+                                                           "Odometer": 100.0 + 0.05 * i, "EnergyRemaining": 50.0})
+        routes._live_mem_fold(vin, at(-2790), {"VehicleSpeed": 0.0})
+        for i in range(80):
+            routes._live_mem_fold(vin, at(-2780 + i * 30), {"PackCurrent": 3.0 + (i % 3), "PackVoltage": 390.0})
+        go0 = routes._LIVE_MEM[vin]["_go"]["ts"]
+        # The stored machine still has a trip open: the page keeps its drive.
+        routes._live_align_to_shadows({vin: {"open": {"ts": go0, "odo_km": 100.0 * 1.609344}}})
+        assert routes._LIVE_MEM[vin]["_go"]["ts"] == go0
+        # The stored trip has ended: closed.
+        routes._live_align_to_shadows({vin: {}})
+        assert "_go" not in routes._LIVE_MEM[vin]
+        # Still standing in the stale D: nothing opens.
+        routes._live_mem_fold(vin, at(-300), {"PackCurrent": 4.0, "PackVoltage": 390.0})
+        assert "_go" not in routes._LIVE_MEM[vin]
+        assert routes._live_payload(vin, 68.3)["trip"] is None
+        # Moving off: a new drive from now.
+        routes._live_mem_fold(vin, at(-120), {"VehicleSpeed": 20.0, "Odometer": 101.0})
+        go1 = routes._LIVE_MEM[vin]["_go"]
+        assert abs(go1["ts"] - (_t.time() - 120)) < 3
+        # A drive with no motion yet (shifted to D at a gate) is not closed by it.
+        routes._LIVE_MEM.clear()
+        routes._live_mem_fold(vin, at(-400), {"Gear": "ShiftStateP", "VehicleSpeed": 0.0, "Odometer": 101.0})
+        routes._live_mem_fold(vin, at(-390), {"Gear": "ShiftStateD"})
+        for i in range(10):
+            routes._live_mem_fold(vin, at(-380 + i * 30), {"PackCurrent": 3.0 + i, "PackVoltage": 390.0})
+        assert "_go" in routes._LIVE_MEM[vin]
+        routes._live_align_to_shadows({vin: {}})
+        assert "_go" in routes._LIVE_MEM[vin]
+    finally:
+        routes._LIVE_MEM.clear()
