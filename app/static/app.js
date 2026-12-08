@@ -711,7 +711,7 @@ const SPOT_QUIET_S = 30, SPOT_QUIET_NEAR_S = 12, SPOT_CRAWL_KMH = 40;
 // live stream sends at least every 15 s).
 // 0.5 km, not 0.25: the car's last word can come a few hundred metres
 // before its bay, where the signal went on the way in (8 Dec).
-const SPOT_PLACE_KM = 0.5, SPOT_PHONE_OFF_MS = 20000;
+const SPOT_PLACE_KM = 0.5, SPOT_SPOT_KM = 0.3, SPOT_PHONE_OFF_MS = 20000;
 // The phone's GPS, asked at most once a minute and only when its permission
 // is already given (no prompt pops up over the mount): a fix worse than
 // SPOT_SKY_ACC_M, or none in 10 s, is a roof over the car.
@@ -742,12 +742,12 @@ function spotSky() {
 function spotPlaces() {
   let c = null;
   try { c = JSON.parse(localStorage.getItem("spotPlaces") || "null"); } catch (_) { /* private mode */ }
-  if (!STATIC_MODE && (!c || c.v !== 2 || Date.now() - c.at > 6 * 3600000) && !spotPlaces.asking) {
+  if (!STATIC_MODE && (!c || c.v !== 3 || Date.now() - c.at > 6 * 3600000) && !spotPlaces.asking) {
     spotPlaces.asking = true;
     // Saved places and the car's usual parking spots (trip ends seen twice
     // or more in 90 days): no saved place is needed for Home.
     fetch("/api/spot-places", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).then((list) => {
-      if (Array.isArray(list)) try { localStorage.setItem("spotPlaces", JSON.stringify({ at: Date.now(), v: 2, list: list.map((p) => ({ name: p.name, lat: p.lat, lon: p.lon, r: p.r })) })); } catch (_) { /* private mode */ }
+      if (Array.isArray(list)) try { localStorage.setItem("spotPlaces", JSON.stringify({ at: Date.now(), v: 3, list: list.map((p) => ({ name: p.name, lat: p.lat, lon: p.lon, r: p.r, n: p.n || 0 })) })); } catch (_) { /* private mode */ }
     }).catch(() => {}).finally(() => { spotPlaces.asking = false; });
   }
   return (c && c.list) || [];
@@ -757,7 +757,10 @@ function spotNearPlace(lat, lon) {
   for (const p of spotPlaces()) {
     if (p.lat == null || p.lon == null) continue;
     const dy = (p.lat - lat) * 110.57, dx = (p.lon - lon) * 111.32 * Math.cos(lat * Math.PI / 180);
-    if (Math.hypot(dx, dy) <= Math.max(SPOT_PLACE_KM, +p.r || 0)) return p.name || "a saved place";
+    // A usual spot (n: trips ended there) is where the car was last heard
+    // on those arrivals, where its signal goes: a smaller circle, so the
+    // lights near the many places a car ends up twice stay outside it.
+    if (Math.hypot(dx, dy) <= Math.max(p.n ? SPOT_SPOT_KM : SPOT_PLACE_KM, +p.r || 0)) return p.name || "a saved place";
   }
   return null;
 }
@@ -807,13 +810,16 @@ setInterval(() => {
     // Near Home or another usual spot, sooner: the phone is out of its mount
     // within half a minute of arriving (8 Dec, trip 3448 to Home: its signal
     // went at the bay and no photo).
-    if (quiet < (near ? SPOT_QUIET_NEAR_S : SPOT_QUIET_S)) { spotAuto.lastWhy = null; return; }
-    if (v > SPOT_CRAWL_KMH) return why(`last heard at ${Math.round(v)} km/h`);
     // The phone's own signal: underground it goes too, while on the road it
     // is only the car's that drops out (its modem is weaker), and the camera
     // then waited through the drive and photographed a light in D (29 Nov).
     // Away from saved places, only with the phone off the server as well.
     const phoneOff = navigator.onLine === false || Date.now() - glLiveState.recvAt >= SPOT_PHONE_OFF_MS;
+    // The quick 12 s only rolling in (or with the phone's signal gone too):
+    // last heard standing near one, it may be a light by it, and waits 30 s.
+    const quick = near && (v > SPOT_STOP_KMH || phoneOff);
+    if (quiet < (quick ? SPOT_QUIET_NEAR_S : SPOT_QUIET_S)) { spotAuto.lastWhy = null; return; }
+    if (v > SPOT_CRAWL_KMH) return why(`last heard at ${Math.round(v)} km/h`);
     if (saidP) return why("last heard in P");
     // Last heard standing in D, away from saved places: a light, a queue or
     // a pick-up bay, whatever the phone's signal or GPS says (30 Nov: with
