@@ -5189,3 +5189,37 @@ def test_repair_arrival_short_adds_the_stretch_the_car_meter_counted():
     finally:
         settings.app_passcode = old
         _reset_to_demo()
+
+
+def test_spot_places_lists_saved_places_and_the_usual_parking_spots():
+    """Auto Spot treats the car going quiet near one of these as arriving.
+    The usual spots are trip ends seen at least twice, so Home counts with no
+    saved place; a spot visited once does not."""
+    from datetime import timedelta
+
+    from app.models import Drive
+
+    settings = get_settings()
+    old = settings.app_passcode
+    settings.app_passcode = ""
+    try:
+        with TestClient(app) as client:
+            with SessionLocal() as s:
+                s.query(Drive).delete()
+                car = s.query(Vehicle).first()
+                t = sync_now_local() - timedelta(days=3)
+                for i, (c, name) in enumerate([("5.34281, 100.31062", "Home"), ("5.34279, 100.31058", "Home"),
+                                               ("5.41000, 100.33000", "Somewhere"), ("", "")]):
+                    s.add(Drive(vehicle_id=car.id, start_time=t + timedelta(hours=i),
+                                end_time=t + timedelta(hours=i, minutes=20), distance_km=5.0,
+                                end_coords=c, end_location=name))
+                s.commit()
+            client.post("/api/places", json={"name": "Office", "lat": 5.3, "lon": 100.28, "radius_km": 0.2})
+            got = client.get("/api/spot-places").json()
+            names = [p["name"] for p in got]
+            assert "Office" in names and "Home" in names and "Somewhere" not in names
+            home = next(p for p in got if p["name"] == "Home" and "n" in p)   # the usual spot, not a saved Home
+            assert home["n"] == 2 and abs(home["lat"] - 5.3428) < 0.001
+    finally:
+        settings.app_passcode = old
+        _reset_to_demo()

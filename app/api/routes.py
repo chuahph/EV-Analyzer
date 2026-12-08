@@ -5724,6 +5724,44 @@ def park_photos(session: Session = Depends(get_session)):
             "current": _park_spot(session, vehicle)}
 
 
+# Where the car is usually left: trip ends of the last SPOT_PARKS_DAYS,
+# grouped to about 100 m, at least SPOT_PARKS_MIN visits. Auto Spot keeps
+# them on the phone with the saved places: the car going quiet near one is
+# arriving at its car park (8 Dec: no photo arriving with no signal, with
+# no saved place there).
+SPOT_PARKS_DAYS, SPOT_PARKS_MIN, SPOT_PARKS_MAX = 90, 2, 30
+
+
+@router.get("/spot-places")
+def spot_places(session: Session = Depends(get_session)):
+    """Saved places and the car's usual parking spots, for Auto Spot."""
+    out = [{"name": p.name, "lat": p.lat, "lon": p.lon, "r": p.radius_km}
+           for p in session.scalars(select(Place)).all() if p.lat is not None and p.lon is not None]
+    try:
+        vehicle = _first_vehicle(session)
+        since = sync_mod.now_local() - timedelta(days=SPOT_PARKS_DAYS)
+        rows = session.execute(select(Drive.end_coords, Drive.end_location)
+                               .where(Drive.vehicle_id == vehicle.id, Drive.start_time >= since)).all()
+    except Exception:   # noqa: BLE001 - the saved places alone still serve
+        rows = []
+    groups: dict[tuple, list] = {}
+    for coords, name in rows:
+        try:
+            la, lo = (float(x) for x in str(coords or "").split(","))
+        except ValueError:
+            continue
+        if not (math.isfinite(la) and math.isfinite(lo)) or (la == 0.0 and lo == 0.0):
+            continue
+        g = groups.setdefault((round(la, 3), round(lo, 3)), [0, 0.0, 0.0, name])
+        g[0] += 1
+        g[1] += la
+        g[2] += lo
+    best = sorted((g for g in groups.values() if g[0] >= SPOT_PARKS_MIN), key=lambda g: -g[0])
+    out += [{"name": g[3] or "a usual spot", "lat": round(g[1] / g[0], 5), "lon": round(g[2] / g[0], 5),
+             "r": 0.0, "n": g[0]} for g in best[:SPOT_PARKS_MAX]]
+    return out
+
+
 @router.get("/park-photo/{photo_id}.jpg")
 def park_photo_image(photo_id: int, session: Session = Depends(get_session)):
     p = session.get(ParkPhoto, photo_id)

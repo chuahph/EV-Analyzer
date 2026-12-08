@@ -669,7 +669,9 @@ function spotAutoTick(L) {
   if (heardNow && ((gear && gear !== "P") || moving)) { spotAuto.armed = true; spotAuto.pSince = 0; }
   if (spotAuto.run) {
     // The ask box (no signal) closes once the car is heard again, driving.
-    const heard = nw.age_sec != null && nw.age_sec < 15;
+    // Heard since the camera opened, not just lately: near home the camera
+    // opens 12 s into the silence, while the last reading is under 15 s old.
+    const heard = nw.age_sec != null && nw.age_sec < 15 && (!spotAuto.run.at || heardAt > spotAuto.run.at - 1000);
     // A photo asked for by tap (Retake, or Take photo with no signal) goes
     // ahead on the car's old gear; only the car heard driving stops it.
     // The no-signal camera also stops once the car is heard again in a
@@ -700,14 +702,16 @@ function spotAutoTick(L) {
 // 40 km/h, not a crawl: on 20 Nov the car was last heard at 20 km/h as it
 // rolled into a car park with no signal, and a 15 km/h limit kept the camera
 // shut. The still-picture check is what waits for the car to stop.
-const SPOT_QUIET_S = 30, SPOT_CRAWL_KMH = 40;
+const SPOT_QUIET_S = 30, SPOT_QUIET_NEAR_S = 12, SPOT_CRAWL_KMH = 40;
 // Your saved places (Home, Office...), kept on the phone so they are there
 // with no signal: going quiet near one is arriving at its car park, even when
 // the car was last heard stopped (the barrier before the ramp), which away
 // from them reads as a light (24 Nov: no photo at home after a barrier stop).
 // The phone counts as off the server with nothing from it this long (the
 // live stream sends at least every 15 s).
-const SPOT_PLACE_KM = 0.25, SPOT_PHONE_OFF_MS = 20000;
+// 0.5 km, not 0.25: the car's last word can come a few hundred metres
+// before its bay, where the signal went on the way in (8 Dec).
+const SPOT_PLACE_KM = 0.5, SPOT_PHONE_OFF_MS = 20000;
 // The phone's GPS, asked at most once a minute and only when its permission
 // is already given (no prompt pops up over the mount): a fix worse than
 // SPOT_SKY_ACC_M, or none in 10 s, is a roof over the car.
@@ -722,6 +726,8 @@ function spotSky() {
   const done = (state, acc, moving) => { if (spotSky.c === r) Object.assign(r, { state, acc: acc ? Math.round(acc) : 0, moving: !!moving }); };
   const ask = () => navigator.geolocation.getCurrentPosition(
     (p) => { const a = p.coords.accuracy || 9999, sp = p.coords.speed;
+      // Where the phone is, when the fix is good enough to place it.
+      if (a <= 300) Object.assign(r, { lat: p.coords.latitude, lon: p.coords.longitude });
       done(a > SPOT_SKY_ACC_M ? "roof" : "open", a, sp != null && sp > 2); },
     (e) => { if (e && e.code === 1) spotLocOk(false); done(e && e.code === 1 ? "noperm" : "roof", 0); },
     { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
@@ -736,10 +742,12 @@ function spotSky() {
 function spotPlaces() {
   let c = null;
   try { c = JSON.parse(localStorage.getItem("spotPlaces") || "null"); } catch (_) { /* private mode */ }
-  if (!STATIC_MODE && (!c || Date.now() - c.at > 6 * 3600000) && !spotPlaces.asking) {
+  if (!STATIC_MODE && (!c || c.v !== 2 || Date.now() - c.at > 6 * 3600000) && !spotPlaces.asking) {
     spotPlaces.asking = true;
-    fetch("/api/places", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).then((list) => {
-      if (Array.isArray(list)) try { localStorage.setItem("spotPlaces", JSON.stringify({ at: Date.now(), list: list.map((p) => ({ name: p.name, lat: p.lat, lon: p.lon, r: p.radius_km })) })); } catch (_) { /* private mode */ }
+    // Saved places and the car's usual parking spots (trip ends seen twice
+    // or more in 90 days): no saved place is needed for Home.
+    fetch("/api/spot-places", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).then((list) => {
+      if (Array.isArray(list)) try { localStorage.setItem("spotPlaces", JSON.stringify({ at: Date.now(), v: 2, list: list.map((p) => ({ name: p.name, lat: p.lat, lon: p.lon, r: p.r })) })); } catch (_) { /* private mode */ }
     }).catch(() => {}).finally(() => { spotPlaces.asking = false; });
   }
   return (c && c.list) || [];
@@ -767,7 +775,7 @@ setInterval(() => {
     if (nw.age_sec == null || !glLiveState.recvAt) return;
     const quiet = +nw.age_sec + (Date.now() - glLiveState.recvAt) / 1000;
     // Past the wait but held back: say why, once per reason.
-    const why = (r) => { if (quiet >= SPOT_QUIET_S && spotAuto.lastWhy !== r) { spotAuto.lastWhy = r; spotLog(`no signal ${Math.round(quiet)} s, no camera: ${r}`); } };
+    const why = (r) => { if (quiet >= SPOT_QUIET_NEAR_S && spotAuto.lastWhy !== r) { spotAuto.lastWhy = r; spotLog(`no signal ${Math.round(quiet)} s, no camera: ${r}`); } };
     // Gone quiet soon after a P photo, last word P: maybe a short stop and
     // then driven on with no signal. Look again; the same view takes nothing.
     const la = spotLastAuto();
@@ -793,11 +801,14 @@ setInterval(() => {
     // second, standing at a light included, so a 30 s silence is lost signal,
     // not a stop. Faster than SPOT_CRAWL_KMH is a dead spot on the road.
     const v = spotSpeed(nw);
-    if (quiet < SPOT_QUIET_S) { spotAuto.lastWhy = null; return; }
-    if (v > SPOT_CRAWL_KMH) return why(`last heard at ${Math.round(v)} km/h`);
     // Last heard standing in D: a light or a queue. The car can go quiet
     // there too, and the still view then took a photo at the light (24 Nov).
-    const near = spotNearPlace(nw.lat, nw.lon);
+    let near = spotNearPlace(nw.lat, nw.lon);
+    // Near Home or another usual spot, sooner: the phone is out of its mount
+    // within half a minute of arriving (8 Dec, trip 3448 to Home: its signal
+    // went at the bay and no photo).
+    if (quiet < (near ? SPOT_QUIET_NEAR_S : SPOT_QUIET_S)) { spotAuto.lastWhy = null; return; }
+    if (v > SPOT_CRAWL_KMH) return why(`last heard at ${Math.round(v)} km/h`);
     // The phone's own signal: underground it goes too, while on the road it
     // is only the car's that drops out (its modem is weaker), and the camera
     // then waited through the drive and photographed a light in D (29 Nov).
@@ -808,7 +819,19 @@ setInterval(() => {
     // a pick-up bay, whatever the phone's signal or GPS says (30 Nov: with
     // both in strong signal, the camera opened at a light once this check
     // only ran with the phone offline).
-    if (v <= SPOT_STOP_KMH && !near) return why(`last heard stopped in ${nw.gear_raw || nw.shift || "gear"} (a light or a queue)`);
+    // With the phone's signal gone as well it is not a light on the road
+    // (both lost there was never seen): the car stopping at a barrier or
+    // crawling down a ramp as the signal went is the car park (8 Dec: no
+    // photo arriving with no signal).
+    if (v <= SPOT_STOP_KMH && !near && !phoneOff) {
+      // Where the phone itself is, if its location is allowed: near a usual
+      // spot is arriving, wherever the car was last heard.
+      const g = spotSky();
+      const gn = g.lat != null ? spotNearPlace(g.lat, g.lon) : null;
+      if (gn) near = gn + " (by the phone's GPS)";
+      else if (g.state !== "asking") return why(`last heard stopped in ${nw.gear_raw || nw.shift || "gear"} (a light or a queue)`);
+      else return;
+    }
     // The phone keeps a weak signal in many car parks (30 Nov: no photo
     // after the phone-offline rule), so with the phone still online its own
     // GPS decides: none under a roof is a car park, a clear fix is the road.
@@ -816,6 +839,11 @@ setInterval(() => {
     if (!phoneOff && !near) {
       const g = spotSky();
       if (g.state === "asking") return;
+      const gn = g.lat != null ? spotNearPlace(g.lat, g.lon) : null;
+      if (gn) near = gn + " (by the phone's GPS)";
+    }
+    if (!phoneOff && !near) {
+      const g = spotSky();
       if (g.state === "open") return why(`only the car's signal is gone; phone GPS clear (±${g.acc} m${g.moving ? ", moving" : ""}): on the road`);
       // No GPS to tell a car park from the road: no camera. Waiting longer
       // than a light was not enough (lights here run past 2 min), and a car
@@ -828,7 +856,7 @@ setInterval(() => {
     spotAuto.armed = false;
     spotAutoRun("still");
   } catch (_) { /* never in the way of the live page */ }
-}, 5000);
+}, 2000);   // every 2 s: the 12 s near home is not 12-17 s
 function spotAutoBox() {
   let box = document.getElementById("spot-auto");
   if (!box) {
