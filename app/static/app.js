@@ -752,6 +752,22 @@ function spotPlaces() {
   }
   return (c && c.list) || [];
 }
+// The car's navigation destination counts as a place: quiet within
+// SPOT_NAV_KM of where it was being driven to is arriving there (9 Dec: the
+// signal went at 17 km/h by the destination, the phone still online, and no
+// photo after P).
+const SPOT_NAV_KM = 0.5;
+function spotNearNav(L, nw) {
+  const nav = L && L.nav;
+  if (!nav) return null;
+  const name = "the navigation's destination" + (nav.name ? ` (${glNavName(nav.name) || nav.name})` : "");
+  if (nav.km != null && +nav.km <= SPOT_NAV_KM) return name;
+  if (nav.dest_lat != null && nav.dest_lon != null && nw.lat != null && nw.lon != null) {
+    const dy = (nav.dest_lat - nw.lat) * 110.57, dx = (nav.dest_lon - nw.lon) * 111.32 * Math.cos(nw.lat * Math.PI / 180);
+    if (Math.hypot(dx, dy) <= SPOT_NAV_KM) return name;
+  }
+  return null;
+}
 function spotNearPlace(lat, lon) {
   if (lat == null || lon == null) return null;
   for (const p of spotPlaces()) {
@@ -806,7 +822,7 @@ setInterval(() => {
     const v = spotSpeed(nw);
     // Last heard standing in D: a light or a queue. The car can go quiet
     // there too, and the still view then took a photo at the light (24 Nov).
-    let near = spotNearPlace(nw.lat, nw.lon);
+    let near = spotNearPlace(nw.lat, nw.lon) || spotNearNav(L, nw);
     // Near Home or another usual spot, sooner: the phone is out of its mount
     // within half a minute of arriving (8 Dec, trip 3448 to Home: its signal
     // went at the bay and no photo).
