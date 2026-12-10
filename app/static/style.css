@@ -3843,3 +3843,7 @@ body.gl-dim #spot-auto { opacity: 1; filter: none; }
 .gl-dim .gl-map-leaflet.gl-osm-dark .leaflet-tile-pane,
 .gl-dim .gl-osm-dark .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.62) contrast(.85) saturate(.5); }
 .spot-loc { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+/* Auto Spot's no-signal check, said on the Live page while the car is quiet. */
+.gl-head .gl-spotstat { font-size: 12px; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted, #9ab); }
+.gl-head .gl-spotstat { margin-left: auto; }
+.gl-stale .gl-head .gl-spotstat { margin-left: 6px; }

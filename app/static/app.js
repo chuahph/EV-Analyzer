@@ -769,6 +769,16 @@ function spotNearNav(L, nw) {
   }
   return null;
 }
+// What the no-signal check is doing, shown on the Live page while the car is
+// quiet, so a screenshot says why there was (or was not) a photo.
+function spotStatus(t) {
+  t = t ? "📷 " + (t.length > 60 ? t.slice(0, 58) + "…" : t) : null;
+  if (spotAuto.status === t) return;
+  spotAuto.status = t;
+  const el = document.querySelector(".gl-spotstat");
+  if (el && t) el.textContent = t;
+  else if (lastData && document.body.classList.contains("glance-on")) renderGlance(lastData);
+}
 function spotNearPlace(lat, lon) {
   if (lat == null || lon == null) return null;
   for (const p of spotPlaces()) {
@@ -788,14 +798,19 @@ setInterval(() => {
     // the still watch gives up at 2): ended, so it cannot hold Auto Spot off
     // for the rest of the visit without a word.
     if (spotAuto.run) {
+      spotStatus(null);   // the camera box says it
       if (spotAuto.run.at && Date.now() - spotAuto.run.at > 180000) spotAutoStop("Camera run stuck over 3 min: ended");
       return;
     }
     const L = glLiveState.data, nw = (L && L.now) || {};
-    if (nw.age_sec == null || !glLiveState.recvAt) return;
+    if (nw.age_sec == null || !glLiveState.recvAt) { spotStatus(null); return; }
     const quiet = +nw.age_sec + (Date.now() - glLiveState.recvAt) / 1000;
+    if (quiet < 6 || !document.body.classList.contains("glance-on")) spotStatus(null);
     // Past the wait but held back: say why, once per reason.
-    const why = (r) => { if (quiet >= SPOT_QUIET_NEAR_S && spotAuto.lastWhy !== r) { spotAuto.lastWhy = r; spotLog(`no signal ${Math.round(quiet)} s, no camera: ${r}`); } };
+    const why = (r) => {
+      if (quiet >= SPOT_QUIET_NEAR_S) spotStatus("no camera: " + r);
+      if (quiet >= SPOT_QUIET_NEAR_S && spotAuto.lastWhy !== r) { spotAuto.lastWhy = r; spotLog(`no signal ${Math.round(quiet)} s, no camera: ${r}`); }
+    };
     // Gone quiet soon after a P photo, last word P: maybe a short stop and
     // then driven on with no signal. Look again; the same view takes nothing.
     const la = spotLastAuto();
@@ -803,7 +818,7 @@ setInterval(() => {
     const afterShort = la && la.via === "P" && !la.followed && saidP
       && Date.now() - la.at <= SPOT_SHORT_MS;
     if (afterShort) {
-      if (quiet < SPOT_QUIET_S) return;
+      if (quiet < SPOT_QUIET_S) { if (quiet >= 6) spotStatus(`car quiet ${Math.round(quiet)} s after a P photo · looking again at ${SPOT_QUIET_S} s`); return; }
       if (!spotAutoOn() || document.visibilityState !== "visible" || !document.body.classList.contains("glance-on")) return;
       if (!spotMounted()) return why("phone upright (not in its mount)");
       spotLastAuto({ ...la, followed: true });
@@ -812,7 +827,7 @@ setInterval(() => {
       return;
     }
     if (!spotAuto.armed) return why("not armed (no driving seen since the last photo)");
-    if (Date.now() < (spotAuto.retryAt || 0)) return;   // waiting to try the camera again
+    if (Date.now() < (spotAuto.retryAt || 0)) { spotStatus("camera failed: trying again shortly"); return; }
     if (!spotAutoOn()) return why("Auto Spot is off");
     if (document.visibilityState !== "visible") return why("app not on screen");
     if (!document.body.classList.contains("glance-on")) return why("not on the Live page");
@@ -836,7 +851,11 @@ setInterval(() => {
     // The quick 12 s only rolling in (or with the phone's signal gone too):
     // last heard standing near one, it may be a light by it, and waits 30 s.
     const quick = near && (v > SPOT_STOP_KMH || phoneOff);
-    if (quiet < (quick ? SPOT_QUIET_NEAR_S : SPOT_QUIET_S)) { spotAuto.lastWhy = null; return; }
+    if (quiet < (quick ? SPOT_QUIET_NEAR_S : SPOT_QUIET_S)) {
+      spotAuto.lastWhy = null;
+      if (quiet >= 6) spotStatus(`car quiet ${Math.round(quiet)} s · camera at ${quick ? SPOT_QUIET_NEAR_S : SPOT_QUIET_S} s${near ? " (near " + near + ")" : ""}`);
+      return;
+    }
     if (v > SPOT_CRAWL_KMH) return why(`last heard at ${Math.round(v)} km/h`);
     if (saidP) return why("last heard in P");
     // Last heard standing in D, away from saved places: a light, a queue or
@@ -853,8 +872,8 @@ setInterval(() => {
       const g = spotSky();
       const gn = g.lat != null ? spotNearPlace(g.lat, g.lon) : null;
       if (gn) near = gn + " (by the phone's GPS)";
-      else if (g.state !== "asking") return why(`last heard stopped in ${nw.gear_raw || nw.shift || "gear"} (a light or a queue)`);
-      else return;
+      else if (g.state !== "asking") return why(`last heard stopped in ${(nw.gear_raw || nw.shift || "gear").replace("ShiftState", "")} (a light or a queue)`);
+      else { spotStatus("checking the phone's GPS"); return; }
     }
     // The phone keeps a weak signal in many car parks (30 Nov: no photo
     // after the phone-offline rule), so with the phone still online its own
@@ -862,24 +881,31 @@ setInterval(() => {
     let sky = "";
     if (!phoneOff && !near) {
       const g = spotSky();
-      if (g.state === "asking") return;
+      if (g.state === "asking") { spotStatus("checking the phone's GPS"); return; }
       const gn = g.lat != null ? spotNearPlace(g.lat, g.lon) : null;
       if (gn) near = gn + " (by the phone's GPS)";
     }
     if (!phoneOff && !near) {
       const g = spotSky();
-      if (g.state === "open") return why(`only the car's signal is gone; phone GPS clear (±${g.acc} m${g.moving ? ", moving" : ""}): on the road`);
+      if (g.state === "open") return why(`phone GPS clear (±${g.acc} m${g.moving ? ", moving" : ""}): on the road, only the car's signal gone`);
       // No GPS to tell a car park from the road: no camera. Waiting longer
       // than a light was not enough (lights here run past 2 min), and a car
       // park with signal for the phone is caught once location is allowed.
-      if (g.state === "noperm") return why("only the car's signal is gone and the phone's location is not allowed, so a car park cannot be told from the road (allow it under Where I Parked)");
+      if (g.state === "noperm") return why("phone online, location not allowed: car park or road unknown (allow it under Where I Parked)");
       sky = `, phone GPS ${g.acc ? "weak ±" + g.acc + " m" : "lost"} (under a roof)`;
     }
     spotAuto.lastWhy = null;
     spotLog(`no signal ${Math.round(quiet)} s, last ${Math.round(v)} km/h ${nw.shift || "?"}${near ? " near " + near : ""}${phoneOff ? ", phone offline too" : sky}: camera on, photo once it stops`);
     spotAuto.armed = false;
+    spotStatus("camera on: photo once the car stops");
     spotAutoRun("still");
-  } catch (_) { /* never in the way of the live page */ }
+  } catch (e) {
+    // Never in the way of the live page, but said: a silent failure here
+    // left no photo and no word why.
+    const m = (e && e.message) || String(e);
+    if (spotAuto.lastErr !== m) { spotAuto.lastErr = m; spotLog("no-signal check failed: " + m); }
+    spotStatus("check failed: " + m);
+  }
 }, 2000);   // every 2 s: the 12 s near home is not 12-17 s
 function spotAutoBox() {
   let box = document.getElementById("spot-auto");
@@ -7498,6 +7524,7 @@ function renderGlance(d) {
         : (d.window_label || `${d.window_days}-day window`))}</span>
       ${pg.head || ""}
       ${glanceTab === "live" ? '<span class="gl-chip tone-warn gl-stalechip">Car Signal Weak · Catching Up</span>' : ""}
+      ${glanceTab === "live" && spotAuto.status ? `<span class="gl-chip gl-spotstat">${h(spotAuto.status)}</span>` : ""}
       <button type="button" class="gl-swap" data-gl-swap title="Move the tabs to the other side"
         aria-label="Move the tabs to the other side"><svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M7 7h13M17 4l3 3-3 3M17 17H4M7 14l-3 3 3 3"/></svg></button>
