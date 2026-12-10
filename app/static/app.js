@@ -666,7 +666,7 @@ function spotAutoTick(L) {
   // took a photo every ~10 s (29 Nov, in test).
   const heardAt = nw.ts ? +nw.ts * 1000 : Date.now() - (+nw.age_sec || 0) * 1000;
   const heardNow = nw.age_sec != null && nw.age_sec < 15 && heardAt > (spotAuto.lastRunAt || 0);
-  if (heardNow && ((gear && gear !== "P") || moving)) { spotAuto.armed = true; spotAuto.pSince = 0; }
+  if (heardNow && ((gear && gear !== "P") || moving)) { spotAuto.armed = true; spotAuto.pSince = 0; spotAuto.retries = 0; spotAuto.retryAt = 0; }
   if (spotAuto.run) {
     // The ask box (no signal) closes once the car is heard again, driving.
     // Heard since the camera opened, not just lately: near home the camera
@@ -684,6 +684,7 @@ function spotAutoTick(L) {
   if (!spotAuto.armed || gear !== "P" || moving) { spotAuto.pSince = 0; spotAuto.lastWhyP = null; return; }
   if (!spotAuto.pSince) spotAuto.pSince = Date.now();
   if (Date.now() - spotAuto.pSince < SPOT_AUTO_P_MS) return;
+  if (Date.now() < (spotAuto.retryAt || 0)) return;   // waiting to try the camera again
   if (!spotAutoOn() || document.visibilityState !== "visible" || !spotMounted() || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
     const r = !spotAutoOn() ? "Auto Spot is off" : document.visibilityState !== "visible" ? "app not on screen"
       : !spotMounted() ? "phone upright (not in its mount)" : "no camera in this browser";
@@ -811,6 +812,7 @@ setInterval(() => {
       return;
     }
     if (!spotAuto.armed) return why("not armed (no driving seen since the last photo)");
+    if (Date.now() < (spotAuto.retryAt || 0)) return;   // waiting to try the camera again
     if (!spotAutoOn()) return why("Auto Spot is off");
     if (document.visibilityState !== "visible") return why("app not on screen");
     if (!document.body.classList.contains("glance-on")) return why("not on the Live page");
@@ -911,8 +913,14 @@ async function spotAutoRun(retake, notView) {
     if (spotAuto.run !== run) { run.stream.getTracks().forEach((t) => t.stop()); return; }
   } catch (e) {
     spotLog(`camera failed: ${(e && (e.name || e.message)) || e}`);
+    if (!(e && e.name === "NotAllowedError") && spotAutoRetry(run, "camera did not start")) return;
     spotAutoStop(e && e.name === "NotAllowedError" ? "Camera not allowed: tap 📷 Spot instead" : "No camera: tap 📷 Spot instead", 6000);
     return;
+  }
+  // The camera taken away mid-run (an iPhone system alert, a call): tried
+  // again rather than a photo of a frozen or black frame.
+  for (const t of run.stream.getVideoTracks()) {
+    t.addEventListener("ended", () => { if (spotAuto.run === run && !run.saved) spotAutoRetry(run, "camera interrupted"); });
   }
   if (spotAuto.run !== run) { run.stream.getTracks().forEach((t) => t.stop()); return; }
   const v = box.querySelector("video");
@@ -1060,7 +1068,12 @@ async function spotAutoSnap(run, v, frame) {
   const box = spotAutoBox(), msg = box.querySelector(".spa-msg");
   const src = frame || v;
   const w = frame ? frame.width : v.videoWidth, hgt = frame ? frame.height : v.videoHeight;
-  if (!w || !hgt) { spotAutoStop("Camera gave no picture: tap 📷 Spot", 6000); return; }
+  if (!w || !hgt) {
+    if (spotAutoRetry(run, "camera gave no picture")) return;
+    spotAutoStop("Camera gave no picture: tap 📷 Spot", 6000); return;
+  }
+  run.saved = true;          // taken: the camera's end from here is ours
+  spotAuto.retries = 0;
   const k = Math.min(1, 1600 / Math.max(w, hgt));
   const c = document.createElement("canvas");
   c.width = Math.round(w * k); c.height = Math.round(hgt * k);
@@ -1106,6 +1119,22 @@ function spotAutoRelease(run) {
   if (run && run.stream) { run.stream.getTracks().forEach((t) => t.stop()); run.stream = null; }
   // The camera can pause the keep-awake clip on iPhone: start it again.
   try { glWakeSync(); } catch (_) { /* not on the Live page */ }
+}
+// Auto Spot's own camera (not one asked for by tap) failing to start, or cut
+// off by the phone: tried again SPOT_RETRY_MS later, up to SPOT_RETRIES
+// times. 10 Dec: the iPhone's "Could not activate cellular data network"
+// alert came up as the signal went, the camera could not start under it,
+// and with one try there was no photo. Returns false once out of tries.
+const SPOT_RETRIES = 3, SPOT_RETRY_MS = 8000;
+function spotAutoRetry(run, why) {
+  const auto = run.still || !run.manual;
+  const n = (spotAuto.retries || 0) + 1;
+  if (!auto || n > SPOT_RETRIES) return false;
+  spotAuto.retries = n;
+  spotAuto.retryAt = Date.now() + SPOT_RETRY_MS;
+  spotAutoStop(`${why}: trying again in ${SPOT_RETRY_MS / 1000} s (${n}/${SPOT_RETRIES})`, SPOT_RETRY_MS - 1000);
+  spotAuto._armed = true;   // not the setter: its "armed: car driven" would mislead the log
+  return true;
 }
 function spotAutoStop(note, ms) {
   const run = spotAuto.run;
