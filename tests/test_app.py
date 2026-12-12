@@ -8698,11 +8698,16 @@ def test_promote_charges_adds_missed_sessions_and_never_reprices_polled_ones():
     # Through the app's own clock, both ways. Stored times are naive MYT wall
     # clock (see sync.now_local), so datetime.fromtimestamp here would be
     # eight hours out on a UTC host and nothing would match.
-    base = sync_mod.to_epoch(datetime(2026, 9, 12, 12, 0))
+    # Recent, inside the endpoint's 90-day reach (a fixed 12 Sep fell out of
+    # it on 11 Dec).
+    from datetime import timedelta as _td
+    day0 = (sync_mod.now_local() - _td(days=10)).replace(hour=12, minute=0, second=0, microsecond=0)
+    base = sync_mod.to_epoch(day0)
+    d0 = day0.strftime("%Y-%m-%d")
 
     def shadow(start_off, end_off, pack_level, wall):
         return {"vin": vin, "start_ts": base + start_off, "end_ts": base + end_off,
-                "start_time": "2026-09-12T12:00:00", "end_time": "2026-09-12T14:00:00",
+                "start_time": f"{d0}T12:00:00", "end_time": f"{d0}T14:00:00",
                 "duration_min": (end_off - start_off) / 60.0,
                 "kwh_pack_level": pack_level, "kwh_pack_meter": wall * 0.99,
                 "kwh_wall": wall, "kwh_lifetime": wall,

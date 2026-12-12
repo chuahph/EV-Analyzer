@@ -5200,6 +5200,9 @@ function setBuildInfo(info) {
   if (pageBuildSha === null) pageBuildSha = window.PAGE_BUILD || info.sha || null;
   if (info.sha) window.__serverSha = info.sha;
   if (info.sha && pageBuildSha && info.sha !== pageBuildSha) {
+    // The server is newer: fetch the new code now (it is put in place
+    // between drives, see the service worker's controllerchange).
+    try { if (typeof swReg !== "undefined" && swReg) swReg.update().catch(() => {}); } catch (_) { /* not yet registered */ }
     // Deliberately a button and not an automatic reload: a reload mid-edit
     // loses whatever was half-typed, and this can fire while the user is doing
     // something. Saying so and letting them choose is the whole point.
@@ -9434,6 +9437,7 @@ if (reportBtn) reportBtn.addEventListener("click", () => {
 // Register the service worker so the app installs and works offline on iOS.
 // Self-hosted serves it at /sw.js (root scope); the static Pages build serves
 // it next to index.html (relative scope under the project subpath).
+let swReg = null, swCheckedAt = Date.now(), swPendingReload = false;
 if ("serviceWorker" in navigator) {
   const swUrl = STATIC_MODE ? "./sw.js" : "/sw.js";
   // Auto-reload once when a NEW service worker takes over, so a fresh deploy's
@@ -9447,19 +9451,37 @@ if ("serviceWorker" in navigator) {
   // fire at most one reload, never a loop.
   if (navigator.serviceWorker.controller) {
     let reloading = false;
+    // Not in the middle of a drive on the Live page, nor while Auto Spot's
+    // camera is out: the reload waits for the next moment that is not (the
+    // app brought back, the car parked and no camera).
+    const busy = () => !!(spotAuto.run || (glLiveState.data && glLiveState.data.driving
+      && document.body.classList.contains("glance-on") && document.visibilityState === "visible"));
+    const go = () => { if (reloading) return; reloading = true; window.location.reload(); };
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (reloading) return;
-      reloading = true;
-      window.location.reload();
+      if (!busy()) { go(); return; }
+      swPendingReload = true;
+      const wait = setInterval(() => { if (!busy()) { clearInterval(wait); go(); } }, 5000);
     });
   }
   window.addEventListener("load", () =>
     // update() forces an immediate check for a new sw.js rather than waiting
     // for the browser's own periodic poll, so updates land on the next load.
     navigator.serviceWorker.register(swUrl)
-      .then((reg) => reg.update().catch(() => {}))
+      .then((reg) => { swReg = reg; return reg.update().catch(() => {}); })
       .catch(() => {})
   );
+  // And on every return to the app, at most every 5 min. A home-screen app
+  // is resumed, not reloaded, so it kept the code it started with for days:
+  // on 12 Dec the phone ran an Auto Spot several fixes old (no status chip,
+  // no photo by the navigation's destination).
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || !swReg) return;
+    if (Date.now() - swCheckedAt < 300000) return;
+    swCheckedAt = Date.now();
+    swReg.update().catch(() => {});
+  });
+  // And hourly while it stays open on screen.
+  setInterval(() => { if (swReg && document.visibilityState === "visible") { swCheckedAt = Date.now(); swReg.update().catch(() => {}); } }, 3600000);
 }
 
 // Web push: needs the self-hosted backend (subscriptions are stored there
