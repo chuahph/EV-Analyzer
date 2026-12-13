@@ -65,6 +65,8 @@ def build(out_dir: Path) -> None:
 
     # PWA icons (copied as-is) and a manifest tailored to the Pages subpath.
     shutil.copytree(STATIC / "icons", out_dir / "icons", dirs_exist_ok=True)
+    # The easy setup guide (page + PDF), linked from the in-app Setup Guide.
+    shutil.copytree(STATIC / "docs", out_dir / "docs", dirs_exist_ok=True)
     manifest = json.loads((STATIC / "manifest.webmanifest").read_text())
     manifest["start_url"] = "./"
     manifest["scope"] = "./"
@@ -83,6 +85,7 @@ def build(out_dir: Path) -> None:
     # PWA assets: rewrite root-absolute paths to relative for the Pages subpath.
     index = index.replace('href="/manifest.webmanifest"', 'href="manifest.webmanifest"')
     index = index.replace('href="/static/icons/', 'href="icons/')
+    index = index.replace('href="/static/docs/', 'href="docs/')
     # Enable in-browser (no-backend) mode, point at the raw demo dataset, and
     # stamp the build (Actions run #/SHA + MYT build time) for the header.
     import subprocess

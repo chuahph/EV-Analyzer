@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EV Analyzer – Easy Setup</title>
+<style>
+  @page { size: A4; margin: 15mm 15mm 16mm 15mm; }
+  :root { --ink:#16202b; --muted:#5b6876; --line:#d9e0e7; --accent:#0a84c6; --soft:#f2f6f9; }
+  * { box-sizing: border-box; }
+  body { font: 11pt/1.55 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: var(--ink); margin: 0; }
+  h1 { font-size: 24pt; margin: 0 0 2px; }
+  h2 { font-size: 15pt; margin: 20px 0 8px; break-after: avoid; }
+  p { margin: 4px 0 8px; }
+  ol, ul { margin: 4px 0 8px; padding-left: 22px; }
+  li { margin: 3px 0; }
+  .sub { color: var(--muted); font-size: 12pt; margin-bottom: 12px; }
+  .mono { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 9.5pt; background: var(--soft); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+  pre { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 9.5pt; background: #0f1720; color: #e6edf3; padding: 9px 11px; border-radius: 6px; white-space: pre-wrap; word-break: break-all; margin: 6px 0 8px; }
+  .box { border: 1px solid var(--line); border-radius: 10px; padding: 10px 13px; margin: 10px 0; break-inside: avoid; }
+  .tip { background: #eef7fd; border-color: #bfe0f3; }
+  .warn { background: #fff7ed; border-color: #f5d0a9; }
+  .ok { background: #f0fdf4; border-color: #bbf7d0; }
+  .box b.t { display: block; margin-bottom: 2px; font-size: 11.5pt; }
+  .card { border: 1px solid var(--line); border-left: 6px solid var(--accent); border-radius: 10px; padding: 10px 14px 6px; margin: 14px 0; break-inside: avoid; }
+  .card h3 { margin: 0 0 2px; font-size: 13.5pt; display: flex; align-items: center; gap: 8px; }
+  .num { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 12pt; display: inline-flex; align-items: center; justify-content: center; }
+  .meta { color: var(--muted); font-size: 9.5pt; margin: 0 0 6px; }
+  .done { color: #15803d; font-weight: 600; font-size: 10pt; margin: 4px 0 6px; }
+  .road { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0 12px; }
+  .road div { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 8px; text-align: center; font-size: 10pt; }
+  .road b { display: block; font-size: 18pt; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 10.5pt; break-inside: avoid; }
+  th, td { text-align: left; border: 1px solid var(--line); padding: 7px 8px; vertical-align: top; }
+  th { background: var(--soft); }
+  td.blank { height: 40px; }
+  .pb { break-before: page; }
+  .small { font-size: 9.5pt; color: var(--muted); }
+  /* On a phone or computer screen (the print layout above is for the PDF). */
+  @media screen {
+    body { max-width: 760px; margin: 0 auto; padding: 16px 16px 40px; background: #fff; }
+    .pb { break-before: auto; }
+    .pdf-link { display: inline-block; margin: 0 0 12px; padding: 7px 12px; border-radius: 8px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
+  }
+  @media print { .pdf-link { display: none; } }
+  @media screen and (max-width: 560px) {
+    .road { grid-template-columns: 1fr 1fr; }
+    body { font-size: 15px; }
+  }
+</style>
+</head>
+<body>
+
+<h1>⚡ EV Analyzer</h1>
+<div class="sub"><b>Easy first-time setup</b>: your own app that records every drive and charge of your Tesla by itself.</div>
+<a class="pdf-link" href="easy-setup.pdf" download="EV Analyzer - Easy Setup.pdf">⬇ Download as PDF</a>
+
+<div class="box tip">
+  <b class="t">Not sure yet? Try it first (2 minutes, nothing to set up)</b>
+  Open <span class="mono">chuahph.github.io/EV-Analyzer</span> in Safari. It shows sample data so you can look around.
+</div>
+
+<h2>What you'll do</h2>
+<div class="road">
+  <div><b>🧰</b>Make free accounts<br><span class="small">Steps 1–3</span></div>
+  <div><b>🌐</b>Buy a web name, register with Tesla<br><span class="small">Steps 4–5</span></div>
+  <div><b>📡</b>Set up a small server for your car<br><span class="small">Steps 6–7</span></div>
+  <div><b>🚗</b>Connect your car and drive<br><span class="small">Steps 8–11</span></div>
+</div>
+<ul>
+  <li><b>Time:</b> about 1 hour, only once. You can do it all on an iPhone.</li>
+  <li><b>Cost:</b> everything is free except the web name, about <b>RM 10–20 a year</b>. Google asks for a card, but its small server is free.</li>
+  <li><b>Golden rule:</b> do the steps <b>in order</b>, and <b>don't press "Sign in with Tesla" until Step 8</b>.</li>
+</ul>
+
+<div class="box warn">
+  <b class="t">Use your own app, not a friend's</b>
+  Each person has their own copy. If you open someone else's app, you see <b>their</b> car. Your copy shows only <b>yours</b>.
+</div>
+
+<h2 class="pb">Write these down as you go</h2>
+<p class="small">Fill this in on paper or in your Notes app. You'll need these later. Keep it private.</p>
+<table>
+  <tr><th style="width:42%">What</th><th>Yours</th></tr>
+  <tr><td>Database password (Step 2)</td><td class="blank"></td></tr>
+  <tr><td>Database link (Step 2)</td><td class="blank"></td></tr>
+  <tr><td>App passcode, your choice (Step 3)</td><td class="blank"></td></tr>
+  <tr><td>Secret word, your choice (Step 3)</td><td class="blank"></td></tr>
+  <tr><td>Your app address, e.g. my-ev.onrender.com (Step 3)</td><td class="blank"></td></tr>
+  <tr><td>Tesla Client ID and Client Secret (Step 5)</td><td class="blank"></td></tr>
+  <tr><td>Your web name, e.g. myname-ev.xyz (Step 4)</td><td class="blank"></td></tr>
+  <tr><td>Server IP address (Step 6)</td><td class="blank"></td></tr>
+</table>
+<p class="small">Below, <b>your-app</b> means your app address, and <b>your-name.xyz</b> means your web name.</p>
+
+<h2 class="pb">Part A · Accounts and web name</h2>
+
+<div class="card">
+  <h3><span class="num">1</span> GitHub: get your own copy of the app</h3>
+  <p class="meta">5 minutes · free</p>
+  <ol>
+    <li>Go to <b>github.com</b> and sign up.</li>
+    <li>Open <span class="mono">github.com/chuahph/EV-Analyzer</span>.</li>
+    <li>Tap <b>Fork</b> (top right), then <b>Create fork</b>.</li>
+  </ol>
+  <p class="done">✅ Done: you have your own copy of the app.</p>
+</div>
+
+<div class="card">
+  <h3><span class="num">2</span> Supabase: where your trips are saved</h3>
+  <p class="meta">5 minutes · free forever</p>
+  <ol>
+    <li>Go to <b>supabase.com</b> → <b>Sign up with GitHub</b>.</li>
+    <li>Tap <b>New project</b>. Pick any name and the region nearest you. Make a <b>database password</b> and write it down.</li>
+    <li>Tap <b>Connect</b> → choose <b>Session pooler</b> (not "Direct connection") → copy the link.</li>
+    <li>In that link, replace <span class="mono">[YOUR-PASSWORD]</span> with your password. Write the whole link down.</li>
+  </ol>
+  <p class="small">If your password has any of <span class="mono">@ : / ? # %</span>, change it to one without them. That's easiest.</p>
+  <p class="done">✅ Done: you have a database link.</p>
+</div>
+
+<div class="card">
+  <h3><span class="num">3</span> Render: put your app online</h3>
+  <p class="meta">10 minutes · free</p>
+  <ol>
+    <li>Go to <b>render.com</b> → <b>Sign up with GitHub</b>.</li>
+    <li>Tap <b>New</b> → <b>Blueprint</b> → pick your <b>EV-Analyzer</b> copy.</li>
+    <li>It asks you to fill in a few boxes:
+      <ul>
+        <li><b>DATABASE_URL</b>: paste your database link (Step 2)</li>
+        <li><b>APP_PASSCODE</b>: make up a passcode to open your app</li>
+        <li><b>SYNC_KEY</b>: make up a long secret word</li>
+        <li>Leave any <b>TESLA_…</b> boxes empty for now</li>
+      </ul>
+    </li>
+    <li>Tap <b>Deploy</b>. When it's ready, write down your app address (like <span class="mono">my-ev.onrender.com</span>).</li>
+  </ol>
+  <p class="small">The free app "sleeps" when not used. Opening it then takes up to a minute, which is normal.</p>
+  <p class="done">✅ Done: your app opens in Safari and asks for your passcode.</p>
+</div>
+
+<div class="card">
+  <h3><span class="num">4</span> Buy a web name (Cloudflare)</h3>
+  <p class="meta">5 minutes · about RM 10–20 a year</p>
+  <ol>
+    <li>Go to <b>dash.cloudflare.com</b> and sign up (free).</li>
+    <li><b>Domain Registration</b> → <b>Register Domains</b> → search a name ending in <b>.xyz</b> (cheap) → buy it.</li>
+    <li>In Render → your app → <b>Environment</b>, add <b>TESLA_PARTNER_DOMAIN</b> = your web name (e.g. <span class="mono">myname-ev.xyz</span>) → <b>Save</b>.</li>
+  </ol>
+  <p class="done">✅ Done: you own <b>your-name.xyz</b>.</p>
+</div>
+
+<div class="card">
+  <h3><span class="num">5</span> Tesla Developer: allow the app to read your car</h3>
+  <p class="meta">10 minutes · free</p>
+  <ol>
+    <li>Go to <b>developer.tesla.com</b> and sign in with your normal Tesla login. Tap <b>Create a new App</b>.</li>
+    <li>Where it asks for web addresses, enter:
+      <ul>
+        <li><b>Allowed Origin:</b> <span class="mono">https://your-app</span> and <span class="mono">https://your-name.xyz</span></li>
+        <li><b>Redirect URI:</b> <span class="mono">https://your-app/api/link/oauth/callback</span></li>
+      </ul>
+    </li>
+    <li>Permissions: tick <b>Vehicle Information</b>, <b>Vehicle Location</b> and <b>Vehicle Commands</b>.</li>
+    <li>Copy the <b>Client ID</b> and <b>Client Secret</b>. In Render, open your app → <b>Environment</b> → add <b>TESLA_CLIENT_ID</b> and <b>TESLA_CLIENT_SECRET</b> → <b>Save</b>.</li>
+  </ol>
+  <p class="done">✅ Done. Don't sign in to the app yet.</p>
+</div>
+
+<h2>Part B · The car server</h2>
+<p>Your car sends each drive, live, to a tiny server that has its own web name. This part sets that up.</p>
+
+
+<div class="card">
+  <h3><span class="num">6</span> Make the small car server (Google Cloud)</h3>
+  <p class="meta">15 minutes · free</p>
+  <ol>
+    <li>Go to <b>console.cloud.google.com</b>, sign in, and add a card.</li>
+    <li><b>Important:</b> tap <b>Billing → Upgrade</b> to a full account now. Otherwise Google turns the server off after 90 days.</li>
+    <li>Open <b>Compute Engine</b> → <b>Create instance</b>, and choose:
+      <ul>
+        <li>Name: <b>telemetry</b></li>
+        <li>Region: <b>us-central1</b></li>
+        <li>Machine: <b>e2-micro</b></li>
+        <li>System: <b>Ubuntu 24.04 LTS (x86/64)</b>, standard disk, 30 GB</li>
+        <li>Tick <b>Allow HTTP</b> and <b>Allow HTTPS</b></li>
+      </ul>
+      Then tap <b>Create</b>.
+    </li>
+    <li><b>VPC network → IP addresses</b> → on the telemetry row tap ⋮ → <b>Promote to static</b>. Write down the IP.</li>
+    <li>Back in <b>Cloudflare</b> → your web name → <b>DNS</b> → <b>Add record</b>:
+      <ul>
+        <li>Type <b>A</b>, name <b>telemetry</b>, value = the IP</li>
+        <li>Turn the orange cloud <b>off</b> (grey, "DNS only")</li>
+      </ul>
+      Then <b>Save</b>.
+    </li>
+  </ol>
+  <p class="done">✅ Done: <b>telemetry.your-name.xyz</b> points at your server.</p>
+</div>
+
+<div class="card">
+  <h3><span class="num">7</span> Install the car server</h3>
+  <p class="meta">10 minutes · copy and paste</p>
+  <ol>
+    <li>In Google Cloud → <b>VM instances</b>, tap <b>SSH</b> on the telemetry row. A black window opens.</li>
+    <li>Paste this line (put in your app address) and press Enter:
+      <pre>curl -sL https://your-app/vm -o v.sh &amp;&amp; sudo bash v.sh</pre>
+    </li>
+    <li>It asks 4 questions:
+      <ul>
+        <li>Hostname: <b>telemetry.your-name.xyz</b></li>
+        <li>App URL: just press Enter</li>
+        <li>SYNC_KEY: your <b>secret word</b>. Nothing shows while you type, which is normal.</li>
+        <li>Email: optional</li>
+      </ul>
+    </li>
+    <li>Wait about 5 minutes. At the end it shows a <b>PUBLIC KEY</b> block. Copy all of it, from <span class="mono">-----BEGIN</span> to <span class="mono">END PUBLIC KEY-----</span>.</li>
+    <li>In Render → <b>Environment</b>, add <b>TESLA_PUBLIC_KEY</b> = that block → <b>Save</b>.</li>
+    <li><b>One extra piece in Cloudflare</b> so Tesla can find your key at your web name. Do it exactly as described on the last page (Extra 1).</li>
+  </ol>
+  <p class="small">If anything fails, read the message, fix it, and paste the same line again. It continues from where it stopped.</p>
+  <p class="done">✅ Done: your key is published.</p>
+</div>
+
+<h2>Part C · Connect your car</h2>
+
+<div class="card">
+  <h3><span class="num">8</span> Sign in and pair your car</h3>
+  <p class="meta">5 minutes</p>
+  <ol>
+    <li>Open <b>your-app</b> in Safari and enter your passcode.</li>
+    <li>Tap <b>🔗 Link Tesla Account → Sign in with Tesla</b> → approve.</li>
+    <li>On the phone with the <b>Tesla app</b>, open <span class="mono">tesla.com/_ak/your-name.xyz</span> → <b>Approve</b>. You may need to tap your key card in the car.</li>
+  </ol>
+  <p class="done">✅ Done: your car trusts your app.</p>
+</div>
+
+<div class="card">
+  <h3><span class="num">9</span> Tell the car to start sending</h3>
+  <p class="meta">2 minutes</p>
+  <ol>
+    <li>Go back to the black SSH window from Step 7. Paste:
+      <pre>curl -sL https://your-app/car -o c.sh &amp;&amp; sudo bash c.sh</pre>
+    </li>
+    <li>Seeing <b>200</b> means it worked. Unlock the car or open the Tesla app so the car wakes up and picks it up.</li>
+  </ol>
+  <p class="small">See <b>412</b>? The pairing didn't finish. Redo the tesla.com/_ak link in Step 8, then paste the line again.</p>
+  <p class="done">✅ Done: your next drive appears by itself.</p>
+</div>
+
+<div class="card">
+  <h3><span class="num">10</span> Keep-alive check (cron-job.org)</h3>
+  <p class="meta">3 minutes · free</p>
+  <ol>
+    <li>Go to <b>cron-job.org</b> and sign up.</li>
+    <li><b>Create cronjob</b> with this address (use your app address and secret word): <span class="mono">https://your-app/api/sync?key=YOUR-SECRET-WORD</span></li>
+    <li>Set it to <b>every 30 minutes</b>, and the timeout to the <b>maximum</b> → <b>Save</b>.</li>
+  </ol>
+  <p class="done">✅ Done: you'll be warned if the car stops sending.</p>
+</div>
+
+<div class="card">
+  <h3><span class="num">11</span> Put the app on your iPhone</h3>
+  <p class="meta">1 minute</p>
+  <ol>
+    <li>Open <b>your-app</b> in <b>Safari</b> → tap Share (□↑) → <b>Add to Home Screen</b>.</li>
+    <li>In the car, mount the phone <b>sideways</b> to get the live driving dashboard.</li>
+    <li>Allow the <b>camera</b> when asked, for photos of where you parked. Then open 📷 → <b>Where I Parked</b> → tap <b>📍 Allow location for car parks</b>.</li>
+    <li>Tap <b>📍 Places</b> and save <b>Home</b> and <b>Office</b>.</li>
+  </ol>
+  <p class="done">🎉 All set. Go for a drive!</p>
+</div>
+
+<h2>If something goes wrong</h2>
+<table>
+  <tr><th style="width:42%">You see</th><th>Do this</th></tr>
+  <tr><td>App won't open after Step 3</td><td>The database link is wrong. Copy the <b>Session pooler</b> link again, with your password in it.</td></tr>
+  <tr><td>"Hostname domain does not match" in Step 9</td><td>Check TESLA_PARTNER_DOMAIN (Step 4) and Extra 1 below.</td></tr>
+  <tr><td><b>412</b> in Step 9</td><td>Open <span class="mono">tesla.com/_ak/your-name.xyz</span> on your phone again and approve.</td></tr>
+  <tr><td>Car won't pair</td><td>You signed in before Step 7 was finished. Finish Step 7 (and Extra 1), then do Step 8 again.</td></tr>
+  <tr><td>App shows a spinning screen</td><td>It's waking up. Wait up to 1 minute.</td></tr>
+  <tr><td>Trips stop after about 3 months</td><td>Google's trial ended. Do <b>Billing → Upgrade</b>, then start the server again.</td></tr>
+  <tr><td>Phone looks out of date</td><td>Swipe the app away and open it again.</td></tr>
+</table>
+
+<h2>Is it working?</h2>
+<ul>
+  <li>Open <span class="mono">https://your-app/api/telemetry/config</span>. You should see <b>"synced": true</b>.</li>
+  <li>Drive somewhere and park. The trip shows in <b>Recent Trips</b> a moment later.</li>
+</ul>
+
+<h2>Extra 1 · Show your key at your web name (part of Step 7)</h2>
+<ol>
+  <li>Cloudflare → <b>Workers &amp; Pages</b> → <b>Create</b> → <b>Worker</b> → name it <b>tesla-key</b> → <b>Deploy</b> → <b>Edit code</b>.</li>
+  <li>Delete what's there and paste this. Change the first line to your app address.
+<pre>const APP = "https://your-app";
+const KEY = "/.well-known/appspecific/com.tesla.3p.public-key.pem";
+export default {
+  async fetch(req) {
+    if (new URL(req.url).pathname !== KEY) return new Response("", { status: 404 });
+    return fetch(APP + KEY);
+  },
+};</pre>
+  </li>
+  <li>Tap <b>Deploy</b>. Then <b>Settings → Domains &amp; Routes → Add → Custom domain</b> → type <b>your-name.xyz</b>.</li>
+  <li>Check: <span class="mono">https://your-name.xyz/.well-known/appspecific/com.tesla.3p.public-key.pem</span> shows your key.</li>
+</ol>
+
+<h2>Extra 2 · Google map with traffic (optional)</h2>
+<p>The app already has a free map. For Google's map with live traffic, follow <b>Step 10</b> of the <b>Setup Guide</b> inside the app (tap <b>Setup Guide</b> on the main page).</p>
+
+<div class="box ok">
+  <b class="t">🔒 Keep private</b>
+  Your passcode, secret word, Tesla Client Secret and database password. Don't share your app address with anyone you don't want seeing your car.
+</div>
+
+</body>
+</html>

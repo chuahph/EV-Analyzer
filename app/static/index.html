@@ -234,6 +234,35 @@
         order</strong> — Step 5 must come before you first sign in (Step 6).
       </p>
 
+      <!-- The easy version: the same setup in 11 plain steps, as a page and a
+           PDF to read on the side or share (app/static/docs/easy-setup.*;
+           regenerate the PDF from the HTML when either changes). -->
+      <div class="guide-easy">
+        <strong>📄 First time? Start with the easy version.</strong>
+        The same setup in 11 short steps, in plain words, with a sheet to write
+        down your passwords and addresses as you go. Open it beside this guide,
+        or send it to a friend.
+        <ol>
+          <li><b>GitHub</b>: get your own copy of the app</li>
+          <li><b>Supabase</b>: the free database for your trips</li>
+          <li><b>Render</b>: put your app online</li>
+          <li><b>Cloudflare</b>: buy a web name (~RM 10–20 a year)</li>
+          <li><b>Tesla Developer</b>: allow the app to read your car</li>
+          <li><b>Google Cloud</b>: make the small car server</li>
+          <li>Install the car server and publish your key</li>
+          <li>Sign in with Tesla and pair your car</li>
+          <li>Tell the car to start sending</li>
+          <li><b>cron-job.org</b>: the 30-minute keep-alive check</li>
+          <li>Add the app to your iPhone's Home Screen</li>
+        </ol>
+        <div class="guide-easy-links">
+          <a class="btn btn-accent" href="/static/docs/easy-setup.html" target="_blank" rel="noopener">📖 Open easy guide</a>
+          <a class="btn" href="/static/docs/easy-setup.pdf" target="_blank" rel="noopener" download="EV Analyzer - Easy Setup.pdf">⬇ PDF</a>
+        </div>
+        <p class="small-note">Its step numbers differ from the detailed steps below
+          (the web name comes before the Tesla step there). Both lead to the same setup.</p>
+      </div>
+
       <div class="guide-flow">
         Your EV <strong>streams</strong> each drive and charge → a small relay server
         you run (Google Cloud, free) → <strong>your copy of this app</strong> (hosted on
@@ -710,7 +739,7 @@ export default {
             <div class="gs-body">
               <p><strong>Why:</strong> the Live dashboard draws your car's own navigation — the
                 route, destination, arrival time, km to go and the battery % on arrival — on a
-                map. Without this step it uses a free dark map (CARTO). With it, the map is
+                map. Without this step it uses the free <strong>Saver</strong> map (OpenStreetMap). With it, the map is
                 <strong>Google's</strong>, with <strong>live traffic</strong>, and with a Map ID it
                 <strong>turns with the car</strong> so the road ahead is always up, like the car's
                 screen. About 10 minutes, on a phone or computer.</p>
@@ -756,7 +785,7 @@ export default {
                   To make sure it never bills: <strong>Google Maps Platform → Quotas</strong>
                   (or <strong>APIs &amp; Services → Maps JavaScript API → Quotas &amp; System
                   Limits</strong>) → <strong>Map loads per day</strong> → edit → <code>300</code>
-                  → <strong>Submit</strong>. Past it, the map quietly switches to the free CARTO
+                  → <strong>Submit</strong>. Past it, the map quietly switches to the free Saver
                   map for the rest of the day. (On a phone, use <em>Request Desktop Website</em>
                   if the edit button is hidden.)</li>
                 <li><strong>Billing → Budgets &amp; alerts → Create budget</strong> for your Maps
@@ -778,7 +807,7 @@ export default {
               <p class="gs-note">🔒 <strong>The key is shown to the browser</strong> — that is how
                 Google's maps work — which is why B locks it to your app's address and to the one
                 API. Without <code>GOOGLE_MAPS_MAP_ID</code> the Google map stays north-up; without
-                either, the free CARTO map is used, turned the same way.</p>
+                either, the free Saver map is used, turned the same way.</p>
               <p class="gs-note gs-note-warn">🧭 <strong>No blue route line?</strong> With a
                 destination set in the car, open <code>https://&lt;your-app&gt;/api/live/route</code>.
                 <em>"no RouteLine from the car"</em> means the car hasn't sent its route yet (check
