@@ -3879,3 +3879,8 @@ body.gl-dim #spot-auto { opacity: 1; filter: none; }
 .dive-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
 .dive-chart { position: relative; height: 150px; }
 .dive-chart.short { height: 110px; }
+.dive-chart.mix { height: 560px; }
+@media (max-width: 560px) { .dive-chart.mix { height: 520px; } }
+.dive-legend i.ln { height: 3px; border-radius: 2px; vertical-align: 3px; }
+/* The combined drive chart is tall on purpose: a row per measure. */
+.dive-chart.mix canvas { max-height: none; }

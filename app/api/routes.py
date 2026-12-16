@@ -17457,6 +17457,41 @@ def _trace_series(smps: list) -> dict:
             "km": [round(float(smps[i][3]) - odo0, 2) if smps[i][3] is not None and odo0 is not None else None for i in idx]}
 
 
+def _trace_bins(smps: list) -> dict:
+    """The drive in bins of whole minutes (1, 2, 5 or 10, so at most 60):
+    energy spent moving, spent standing in gear, and put back by regen (as a
+    negative), and the share of the bin with climate on."""
+    if len(smps) < 2:
+        return {}
+    t0 = float(smps[0][0])
+    span = float(smps[-1][0]) - t0
+    width = next((w for w in (1, 2, 5, 10, 20, 30) if span / (w * 60.0) <= 60), 60)
+    n = int(span // (width * 60.0)) + 1
+    mov, wait, regen, clim, known = ([0.0] * n for _ in range(5))
+    for a, b in zip(smps, smps[1:]):
+        dt = float(b[0]) - float(a[0])
+        if dt <= 0 or dt > TRACE_GAP_SEC:
+            continue
+        i = min(int((float(a[0]) - t0) // (width * 60.0)), n - 1)
+        if a[6] is not None:
+            known[i] += dt
+            clim[i] += dt if a[6] else 0.0
+        if a[2] is None or b[2] is None:
+            continue
+        kwh = (float(a[2]) + float(b[2])) / 2.0 * dt / 3600.0
+        if kwh < 0:
+            regen[i] += kwh
+        elif float(a[1] or 0.0) > 0.5:
+            mov[i] += kwh
+        else:
+            wait[i] += kwh
+    return {"width_min": width,
+            "t": [round(i * width + width / 2.0, 2) for i in range(n)],
+            "moving": [round(x, 4) for x in mov], "waiting": [round(x, 4) for x in wait],
+            "regen": [round(x, 4) for x in regen],
+            "climate": [round(c / k, 2) if k > 0 else None for c, k in zip(clim, known)]}
+
+
 @router.get("/trip-trace")
 def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_session)):
     """One trip in depth: speed, power, running Wh/km, battery and climate
@@ -17477,13 +17512,39 @@ def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_sessio
             "avg_kmh": d.avg_speed_kmh, "max_kmh": d.max_speed_kmh,
             "soc_start": d.start_soc, "soc_end": d.end_soc,
             "climate_min": d.climate_min, "idle_min": d.idle_min if d.idle_tracked else None,
-            "stops": d.stop_count, "out_temp": d.outside_temp_c}
+            "stops": d.stop_count, "out_temp": d.outside_temp_c,
+            "currency": get_settings().currency}
+    # What it cost: the same charge-layer price as the trip list (a manual
+    # price on the trip wins), so the two never disagree.
+    try:
+        entry = _trip_cost_map(session, d.vehicle_id).get(d.id) or {}
+    except Exception:   # noqa: BLE001 - the charts still serve without it
+        entry = {}
+    cost = entry.get("cost")
+    if cost is not None:
+        trip["cost"] = round(float(cost), 2)
+        trip["cost_per_km"] = round(float(cost) / dist, 3) if dist > 0.05 else None
+        trip["rate_kwh"] = round(float(cost) / kwh, 3) if kwh > 0 else None
+        trip["cost_parts"] = entry.get("parts") or None
     trace = None
     if veh is not None and veh.vin and d.start_time and d.end_time:
         t0, t1 = sync_mod.to_epoch(d.start_time) - 30.0, sync_mod.to_epoch(d.end_time) + 30.0
         smps = _trace_samples(veh.vin, t0, t1, session)
         if len(smps) >= 3:
-            trace = {"points": len(smps), "summary": _trace_summary(smps), "series": _trace_series(smps)}
+            trace = {"points": len(smps), "summary": _trace_summary(smps), "series": _trace_series(smps),
+                     "bins": _trace_bins(smps)}
+            # The money behind the split, at the trip's own price per kWh.
+            sm, rate = trace["summary"], trip.get("rate_kwh")
+            if rate and sm.get("kwh_power"):
+                hrs = (sm.get("span_min") or 0.0) / 60.0
+                trace["money"] = {
+                    "moving": round(rate * (sm.get("kwh_moving") or 0.0), 2),
+                    "waiting": round(rate * (sm.get("kwh_waiting") or 0.0), 2),
+                    "regen_saved": round(rate * (sm.get("kwh_regen") or 0.0), 2),
+                    "per_hour": round(float(trip["cost"]) / hrs, 2) if hrs > 0.05 else None,
+                    "waiting_per_hour": round(rate * (sm.get("avg_kw_waiting") or 0.0), 2)
+                    if sm.get("avg_kw_waiting") is not None else None,
+                }
     bands = None
     prof = driving_analysis.speed_profile_of(d)
     if prof:

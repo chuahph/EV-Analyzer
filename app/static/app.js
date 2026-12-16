@@ -1787,8 +1787,32 @@ function wireTripEditButtons(root) {
 // 16 Dec 2026) the time moving, waiting and parked, the averages of each, and
 // a chart per measure over the drive (one axis each, a shared time axis).
 // Trips from before that show their speed bands instead.
-const DIVE_C = { speed: "#3b82f6", power: "#d97706", whkm: "#a78bfa", soc: "#22c55e",
-  moving: "#3b82f6", waiting: "#d97706", parked: "#4b5563" };
+// Energy bars (validated together on the dark panel; regen always sits
+// below zero, so position tells it from waiting too) and one line per row.
+const DIVE_C = { moving: "#3b82f6", waiting: "#d97706", regen: "#16a34a", parked: "#4b5563",
+  speed: "#93c5fd", whkm: "#a78bfa", soc: "#2dd4bf", climate: "#64748b" };
+// Each dataset's nearest point by time, so one hover reads every row at
+// that minute (the rows have samples and bins at different times).
+if (window.Chart && !Chart.Interaction.modes.diveX) {
+  Chart.Interaction.modes.diveX = (chart, e) => {
+    const pos = Chart.helpers.getRelativePosition(e, chart), items = [];
+    chart.data.datasets.forEach((ds, di) => {
+      const meta = chart.getDatasetMeta(di);
+      if (meta.hidden) return;
+      let best = null, bd = Infinity;
+      meta.data.forEach((el, i) => { const d = Math.abs(el.x - pos.x); if (d < bd) { bd = d; best = { element: el, datasetIndex: di, index: i }; } });
+      if (best && bd < 30) items.push(best);
+    });
+    return items;
+  };
+}
+const diveCrosshair = { id: "diveCrosshair", afterDatasetsDraw(chart) {
+  const a = chart.tooltip && chart.tooltip.getActiveElements && chart.tooltip.getActiveElements();
+  if (!a || !a.length) return;
+  const x = a[0].element.x, { top, bottom } = chart.chartArea, ctx = chart.ctx;
+  ctx.save(); ctx.strokeStyle = "rgba(230,233,239,.35)"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke(); ctx.restore();
+} };
 document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest("[data-trip-dive]");
   if (!b) return;
@@ -1798,7 +1822,7 @@ document.addEventListener("click", (e) => {
 async function tripDiveOpen(id) {
   const body = document.getElementById("trip-dive-body");
   if (!body) return;
-  ["dive-speed", "dive-power", "dive-whkm", "dive-soc", "dive-bkm", "dive-bwh"].forEach(destroy);
+  ["dive-mix", "dive-bkm", "dive-bwh"].forEach(destroy);
   body.innerHTML = '<p class="modal-sub">Loading…</p>';
   openModal("trip-dive-modal");
   let j;
@@ -1828,6 +1852,20 @@ async function tripDiveOpen(id) {
       ${tile("Battery used", v(socUsed, 1), "%", t.soc_start != null ? `${fmt(t.soc_start)}% → ${fmt(t.soc_end)}%` : "")}
       ${tile("Outside", v(t.out_temp), "°C")}
     </div>`;
+  const cur = t.currency || "RM";
+  const m = (x, d = 2) => (x == null ? "–" : fmt(x, d, true));
+  const mon = tr && tr.money;
+  if (t.cost != null) {
+    html += `<h3 class="dive-h">Money</h3>
+    <div class="dive-tiles">
+      ${tile("Trip cost", `${cur} ${m(t.cost)}`, "", t.rate_kwh != null ? `at ${cur} ${m(t.rate_kwh, 3)}/kWh` : "")}
+      ${tile("Per km", `${cur} ${m(t.cost_per_km, 3)}`, "", t.cost_per_km != null ? `${cur} ${m(t.cost_per_km * 100)} per 100 km` : "")}
+      ${mon ? tile("Driving", `${cur} ${m(mon.moving)}`, "", "energy while moving, after regen") : ""}
+      ${mon ? tile("Waiting", `${cur} ${m(mon.waiting)}`, "", mon.waiting_per_hour != null ? `climate and standby · ${cur} ${m(mon.waiting_per_hour)}/h standing` : "climate and standby") : ""}
+      ${mon ? tile("Regen saved", `${cur} ${m(mon.regen_saved)}`, "", "energy braking put back") : ""}
+      ${mon && mon.per_hour != null ? tile("Per hour", `${cur} ${m(mon.per_hour)}`, "", "this trip's cost over its time") : ""}
+    </div>`;
+  }
   if (sm) {
     const tot = (sm.moving_min || 0) + (sm.waiting_min || 0) + (sm.parked_min || 0);
     const seg = (k, m, label) => (m > 0 && tot > 0
@@ -1846,10 +1884,17 @@ async function tripDiveOpen(id) {
         ${tile("Regen", v(sm.kwh_regen, 2), "kWh", "put back by braking")}
         ${tile("Climate on", v(sm.climate_on_pct), "%", sm.climate_on_min != null ? `${fmt(sm.climate_on_min)} min` : "")}
       </div>
-      <h3 class="dive-h">Speed <small>km/h</small></h3><div class="dive-chart"><canvas id="dive-speed"></canvas></div>
-      <h3 class="dive-h">Power <small>kW · below 0 is regen</small></h3><div class="dive-chart"><canvas id="dive-power"></canvas></div>
-      <h3 class="dive-h">Efficiency so far <small>Wh/km</small></h3><div class="dive-chart"><canvas id="dive-whkm"></canvas></div>
-      <h3 class="dive-h">Battery <small>%</small></h3><div class="dive-chart short"><canvas id="dive-soc"></canvas></div>
+      <h3 class="dive-h">The drive, minute by minute <small>tap or slide across to read every row at that moment</small></h3>
+      <div class="dive-legend">
+        <span><i style="background:${DIVE_C.moving}"></i>Energy moving</span>
+        <span><i style="background:${DIVE_C.waiting}"></i>Energy waiting</span>
+        <span><i style="background:${DIVE_C.regen}"></i>Regen (below 0)</span>
+        <span><i class="ln" style="background:${DIVE_C.speed}"></i>Speed</span>
+        <span><i class="ln" style="background:${DIVE_C.whkm}"></i>Wh/km so far</span>
+        <span><i class="ln" style="background:${DIVE_C.soc}"></i>Battery</span>
+        <span><i style="background:${DIVE_C.climate}"></i>Climate on</span>
+      </div>
+      <div class="dive-chart mix"><canvas id="dive-mix"></canvas></div>
       <p class="modal-hint">From ${fmt(tr.points)} readings the car streamed (one every few seconds)${sm.power_cover_pct != null ? `; power measured for ${fmt(Math.min(sm.power_cover_pct, 100))}% of the drive` : ""}${sm.gap_min > 0.5 ? `; ${fmt(sm.gap_min, 1)} min with no signal not counted` : ""}. The trip's own figures above come from the trip.</p>`;
   } else if (j.bands && j.bands.length) {
     html += `<h3 class="dive-h">Distance by speed <small>km</small></h3><div class="dive-chart"><canvas id="dive-bkm"></canvas></div>
@@ -1877,10 +1922,59 @@ async function tripDiveOpen(id) {
       backgroundColor: alpha(color, 0.16), spanGaps: false }] }, options: cfg });
   };
   if (sm) {
-    line("dive-speed", "speed", DIVE_C.speed, "km/h", { beginAtZero: true });
-    line("dive-power", "kw", DIVE_C.power, "kW");
-    line("dive-whkm", "whkm", DIVE_C.whkm, "Wh/km", { beginAtZero: true });
-    line("dive-soc", "soc", DIVE_C.soc, "%");
+    // One chart, one time axis, a row per measure (each row its own scale,
+    // never two scales over one row): speed, energy per bin (moving and
+    // waiting stacked up, regen down), running Wh/km, battery, climate.
+    const sr = tr.series, bn = tr.bins || {}, end = sr.t[sr.t.length - 1];
+    const pts = (k) => sr.t.map((x, i) => ({ x, y: sr[k][i] })).filter((p) => p.y != null);
+    const bins = (k, f = 1000) => (bn.t || []).map((x, i) => ({ x, y: bn[k][i] == null ? null : bn[k][i] * f }));
+    const lineDs = (label, data, color, axis, unit, fill) => ({ type: "line", label, data, yAxisID: axis, borderColor: color,
+      backgroundColor: alpha(color, 0.14), borderWidth: 2, pointRadius: 0, pointHitRadius: 6, tension: 0.25, fill: fill ? "origin" : false, _unit: unit, order: 1 });
+    // Bars as wide as their bin, less a 2 px gap (on a time axis Chart.js
+    // would size them from the line samples' spacing instead).
+    const plotW = Math.max(120, (document.getElementById("dive-mix").parentElement.clientWidth || 320) - 70);
+    const barW = Math.max(2, Math.floor(plotW / Math.max(1, (bn.t || []).length)) - 2);
+    const barDs = (label, data, color, axis, unit) => ({ type: "bar", label, data, yAxisID: axis, backgroundColor: color,
+      borderRadius: 3, borderSkipped: false, barThickness: barW, stack: axis, _unit: unit, order: 2 });
+    const datasets = [
+      lineDs("Speed", pts("speed"), DIVE_C.speed, "ySpeed", "km/h", true),
+      barDs("Energy moving", bins("moving"), DIVE_C.moving, "yE", "Wh"),
+      barDs("Energy waiting", bins("waiting"), DIVE_C.waiting, "yE", "Wh"),
+      barDs("Regen", bins("regen"), DIVE_C.regen, "yE", "Wh"),
+      lineDs("Wh/km so far", pts("whkm"), DIVE_C.whkm, "yW", "Wh/km"),
+      lineDs("Battery", pts("soc"), DIVE_C.soc, "yS", "%"),
+      barDs("Climate on", bins("climate", 100), DIVE_C.climate, "yC", "% of the time"),
+    ];
+    // Row names are written inside each row (diveRowNames), not as rotated
+    // axis titles, which crowded the narrow left edge on a phone.
+    const kfmt = (v) => (Math.abs(v) >= 1000 ? `${fmt(v / 1000, 1)}k` : fmt(v));
+    const minRegen = Math.min(0, ...((bn.regen || []).map((x) => (x || 0) * 1000)));
+    const row = (title, weight, extra) => Object.assign({ type: "linear", position: "left", stack: "dive", stackWeight: weight, offset: true, grace: "28%",
+      grid: { color: GRID }, border: { display: false }, ticks: { maxTicksLimit: 3, font: { size: 10 }, callback: kfmt },
+      _rowName: title }, extra || {});
+    const diveRowNames = { id: "diveRowNames", afterDraw(chart) {
+      const ctx = chart.ctx;
+      ctx.save(); ctx.font = "600 10px " + Chart.defaults.font.family; ctx.fillStyle = TICK; ctx.textBaseline = "top";
+      Object.values(chart.scales).forEach((sc) => { if (sc.options._rowName) ctx.fillText(sc.options._rowName, chart.chartArea.left + 4, sc.top + 2); });
+      ctx.restore();
+    } };
+    makeChart("dive-mix", { data: { datasets }, plugins: [diveCrosshair, diveRowNames], options: {
+      animation: false, maintainAspectRatio: false, responsive: true,
+      interaction: { mode: "diveX", intersect: false },
+      plugins: { legend: { display: false }, tooltip: { mode: "diveX", callbacks: {
+        title: (it) => (it.length ? `${fmt(it[0].parsed.x, 1)} min` : ""),
+        label: (c) => (c.parsed.y == null ? null : ` ${c.dataset.label}: ${fmt(c.parsed.y, c.dataset._unit === "Wh/km" || c.dataset._unit === "km/h" ? 0 : c.dataset._unit === "%" ? 1 : 0)} ${c.dataset._unit}`),
+      } } },
+      scales: {
+        x: { type: "linear", min: 0, max: end, stacked: true, grid: { display: false }, ticks: { maxTicksLimit: 7, callback: (x) => `${fmt(x)}m` } },
+        // Listed bottom row first.
+        yC: row("Climate on, % of each bar's time", 1.3, { min: 0, max: 145, grace: 0, ticks: { stepSize: 100, font: { size: 10 } } }),
+        yS: row("Battery %", 2),
+        yW: row("Wh/km so far", 2, { beginAtZero: true }),
+        yE: row(`Energy, Wh per ${bn.width_min || 1} min (regen below 0)`, 3, { stacked: true, min: minRegen < 0 ? Math.floor(minRegen * 1.4) : 0 }),
+        ySpeed: row("Speed, km/h", 3, { beginAtZero: true }),
+      },
+    } });
   } else if (j.bands && j.bands.length) {
     const bar = (id, key, color, unit, d) => {
       const cfg = base(unit);
