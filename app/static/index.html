@@ -1350,6 +1350,14 @@ export default {
        recalculated from the new times. The ✎ button on a Recent Trips row
        opens this. -->
   <!-- Modal: the photos of where the car was parked (newest 30 kept). -->
+  <!-- Modal: one trip in depth (filled by tripDiveOpen in app.js). -->
+  <div id="trip-dive-modal" class="modal hidden">
+    <div class="modal-card dive-card">
+      <button class="modal-close" data-close>×</button>
+      <div id="trip-dive-body"><p class="modal-sub">Loading…</p></div>
+    </div>
+  </div>
+
   <div id="spot-modal" class="modal hidden">
     <div class="modal-card spot-card">
       <button class="modal-close" data-close>×</button>

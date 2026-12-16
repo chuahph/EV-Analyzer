@@ -15051,3 +15051,70 @@ def test_live_drive_closes_over_a_lost_p_and_the_next_starts_fresh():
         assert "_go" in routes._LIVE_MEM[vin]
     finally:
         routes._LIVE_MEM.clear()
+
+
+def test_trip_trace_keeps_the_live_samples_and_sums_a_trip():
+    """The Live stream's samples are kept a batch at a time and a trip's deep
+    dive reads them by time: moving and waiting minutes, stops, energy from
+    the summed power, climate share; the trip's own figures stay its own."""
+    import time as _t
+    from datetime import datetime, timedelta, timezone
+    from fastapi.testclient import TestClient
+
+    from app import sync as sync_mod
+    from app.api import routes
+    from app.database import SessionLocal
+    from app.main import app
+    from app.models import Drive, TraceChunk, Vehicle
+
+    vin = "VTRACE0000000001"
+    now = _t.time()
+    at = lambda sec: datetime.fromtimestamp(now + sec, timezone.utc).isoformat()   # noqa: E731
+    routes._LIVE_MEM.pop(vin, None)
+    routes._TRACE_PENDING.pop(vin, None)
+    ids = {}
+    try:
+        with TestClient(app) as client:
+            routes._LIVE_MEM[vin] = {"_sign": 1}
+            routes._live_mem_fold(vin, at(-700), {"Gear": "ShiftStateP", "VehicleSpeed": 0.0, "Odometer": 1000.0,
+                                                  "EnergyRemaining": 50.0, "HvacPower": "On"})
+            odo = 1000.0
+            for i in range(120):      # 10 min: 6 driving at ~30 km/h, a 2 min wait, then on
+                moving = not (72 <= i < 96)
+                odo += (30 / 3600 * 5 / 1.609344) if moving else 0.0
+                routes._live_mem_fold(vin, at(-690 + i * 5), {
+                    "Gear": "ShiftStateD", "VehicleSpeed": 18.6 if moving else 0.0, "Odometer": odo,
+                    "PackVoltage": 400.0, "PackCurrent": 25.0 if moving else 5.0})
+            assert len(routes._TRACE_PENDING[vin]) >= 100
+            assert routes._trace_flush() > 0 and routes._TRACE_PENDING[vin] == []
+            with SessionLocal() as s:
+                assert s.query(TraceChunk).filter(TraceChunk.vin == vin).count() == 1
+                car = Vehicle(name="Trace", vin=vin)
+                s.add(car)
+                s.flush()
+                start = sync_mod.now_local().replace(microsecond=0) - timedelta(seconds=690)
+                d = Drive(vehicle_id=car.id, start_time=start, end_time=start + timedelta(seconds=600),
+                          distance_km=4.0, duration_min=10.0, energy_used_kwh=0.8,
+                          start_location="A", end_location="B")
+                s.add(d)
+                s.commit()
+                ids = {"car": car.id, "drive": d.id}
+            got = client.get(f"/api/trip-trace?drive_id={ids['drive']}").json()
+        assert got["trip"]["distance_km"] == 4.0 and got["trip"]["wh_per_km"] == 200.0
+        tr = got["trace"]
+        assert tr and tr["points"] >= 100
+        sm = tr["summary"]
+        assert 7.0 <= sm["moving_min"] <= 8.5 and 1.5 <= sm["waiting_min"] <= 2.5
+        assert sm["stops"] == 1
+        assert sm["avg_kw_moving"] == 10.0 and sm["avg_kw_waiting"] == 2.0
+        assert sm["climate_on_pct"] == 100.0
+        assert len(tr["series"]["speed"]) == len(tr["series"]["t"]) == tr["points"]
+    finally:
+        routes._LIVE_MEM.pop(vin, None)
+        routes._TRACE_PENDING.pop(vin, None)
+        with SessionLocal() as s:
+            s.query(TraceChunk).filter(TraceChunk.vin == vin).delete()
+            if ids:
+                s.query(Drive).filter(Drive.id == ids["drive"]).delete()
+                s.query(Vehicle).filter(Vehicle.id == ids["car"]).delete()
+            s.commit()

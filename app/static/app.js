@@ -1782,6 +1782,117 @@ function wireTripEditButtons(root) {
   });
 }
 
+// ---- Trip deep dive -------------------------------------------------------
+// One trip: its own figures, then from the Live stream's samples (kept since
+// 16 Dec 2026) the time moving, waiting and parked, the averages of each, and
+// a chart per measure over the drive (one axis each, a shared time axis).
+// Trips from before that show their speed bands instead.
+const DIVE_C = { speed: "#3b82f6", power: "#d97706", whkm: "#a78bfa", soc: "#22c55e",
+  moving: "#3b82f6", waiting: "#d97706", parked: "#4b5563" };
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("[data-trip-dive]");
+  if (!b) return;
+  e.stopPropagation();
+  tripDiveOpen(+b.dataset.tripDive);
+});
+async function tripDiveOpen(id) {
+  const body = document.getElementById("trip-dive-body");
+  if (!body) return;
+  ["dive-speed", "dive-power", "dive-whkm", "dive-soc", "dive-bkm", "dive-bwh"].forEach(destroy);
+  body.innerHTML = '<p class="modal-sub">Loading…</p>';
+  openModal("trip-dive-modal");
+  let j;
+  try {
+    const r = await fetch(`/api/trip-trace?drive_id=${id}`, { credentials: "same-origin" });
+    if (!r.ok) throw new Error(r.status);
+    j = await r.json();
+  } catch (err) {
+    body.innerHTML = `<p class="modal-sub">Could not load this trip (${h(String(err.message || err))}).</p>`;
+    return;
+  }
+  const t = j.trip, tr = j.trace, sm = tr && tr.summary;
+  const tile = (label, val, unit, sub) => `<div class="dive-tile"><span>${label}</span><b>${val}${unit ? `<small> ${unit}</small>` : ""}</b>${sub ? `<em>${sub}</em>` : ""}</div>`;
+  const v = (x, d = 0) => (x == null ? "–" : fmt(x, d));
+  const when = t.start_time ? new Date(t.start_time).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const socUsed = t.soc_start != null && t.soc_end != null ? t.soc_start - t.soc_end : null;
+  let html = `<h2>📈 Trip #${t.id}</h2>
+    <p class="modal-sub">${h(when)}${t.route ? " · " + h(t.route) : ""}</p>
+    <h3 class="dive-h">This trip</h3>
+    <div class="dive-tiles">
+      ${tile("Distance", v(t.distance_km, 1), "km")}
+      ${tile("Time", v(t.duration_min), "min")}
+      ${tile("Energy", v(t.energy_kwh, 2), "kWh")}
+      ${tile("Efficiency", v(t.wh_per_km, 1), "Wh/km")}
+      ${tile("Avg speed", v(t.avg_kmh), "km/h")}
+      ${tile("Top speed", v(t.max_kmh), "km/h")}
+      ${tile("Battery used", v(socUsed, 1), "%", t.soc_start != null ? `${fmt(t.soc_start)}% → ${fmt(t.soc_end)}%` : "")}
+      ${tile("Outside", v(t.out_temp), "°C")}
+    </div>`;
+  if (sm) {
+    const tot = (sm.moving_min || 0) + (sm.waiting_min || 0) + (sm.parked_min || 0);
+    const seg = (k, m, label) => (m > 0 && tot > 0
+      ? `<span class="dive-seg" style="flex:${m};background:${DIVE_C[k]}" title="${label}: ${fmt(m, 1)} min"></span>` : "");
+    const lab = (k, m, label) => (m > 0 ? `<span><i style="background:${DIVE_C[k]}"></i>${label} <b>${fmt(m, 1)} min</b> · ${fmt(100 * m / tot)}%</span>` : "");
+    html += `<h3 class="dive-h">Moving and waiting</h3>
+      <div class="dive-split">${seg("moving", sm.moving_min, "Moving")}${seg("waiting", sm.waiting_min, "Waiting in gear")}${seg("parked", sm.parked_min, "In P")}</div>
+      <div class="dive-legend">${lab("moving", sm.moving_min, "Moving")}${lab("waiting", sm.waiting_min, "Waiting in gear")}${lab("parked", sm.parked_min, "In P")}</div>
+      <div class="dive-tiles">
+        ${tile("Avg moving speed", v(sm.avg_moving_kmh), "km/h", "speed while the wheels turn")}
+        ${tile("Stops", v(sm.stops), "", "came to rest, 3 s or more")}
+        ${tile("Wh/km moving", v(sm.whkm_moving), "Wh/km", "driving only, waits left out")}
+        ${tile("Power moving", v(sm.avg_kw_moving, 1), "kW avg")}
+        ${tile("Power waiting", v(sm.avg_kw_waiting, 1), "kW avg", "climate and the car's own draw")}
+        ${tile("Energy waiting", v(sm.kwh_waiting, 2), "kWh", sm.kwh_power ? `${fmt(100 * (sm.kwh_waiting || 0) / sm.kwh_power)}% of the drive's` : "")}
+        ${tile("Regen", v(sm.kwh_regen, 2), "kWh", "put back by braking")}
+        ${tile("Climate on", v(sm.climate_on_pct), "%", sm.climate_on_min != null ? `${fmt(sm.climate_on_min)} min` : "")}
+      </div>
+      <h3 class="dive-h">Speed <small>km/h</small></h3><div class="dive-chart"><canvas id="dive-speed"></canvas></div>
+      <h3 class="dive-h">Power <small>kW · below 0 is regen</small></h3><div class="dive-chart"><canvas id="dive-power"></canvas></div>
+      <h3 class="dive-h">Efficiency so far <small>Wh/km</small></h3><div class="dive-chart"><canvas id="dive-whkm"></canvas></div>
+      <h3 class="dive-h">Battery <small>%</small></h3><div class="dive-chart short"><canvas id="dive-soc"></canvas></div>
+      <p class="modal-hint">From ${fmt(tr.points)} readings the car streamed (one every few seconds)${sm.power_cover_pct != null ? `; power measured for ${fmt(Math.min(sm.power_cover_pct, 100))}% of the drive` : ""}${sm.gap_min > 0.5 ? `; ${fmt(sm.gap_min, 1)} min with no signal not counted` : ""}. The trip's own figures above come from the trip.</p>`;
+  } else if (j.bands && j.bands.length) {
+    html += `<h3 class="dive-h">Distance by speed <small>km</small></h3><div class="dive-chart"><canvas id="dive-bkm"></canvas></div>
+      <h3 class="dive-h">Efficiency by speed <small>Wh/km</small></h3><div class="dive-chart"><canvas id="dive-bwh"></canvas></div>
+      <p class="modal-hint">This trip was driven before second-by-second recording began, so it shows where its kilometres and energy went by speed. Trips from now on get the full charts.</p>`;
+  } else {
+    html += `<p class="modal-hint">No detailed record for this trip: it was driven before recording began, or the car's stream was not reaching the app. Trips from now on get speed, power, efficiency and battery charts here.</p>`;
+  }
+  body.innerHTML = html;
+  const base = (yTitle) => ({
+    animation: false, maintainAspectRatio: false, responsive: true,
+    interaction: { mode: "index", intersect: false },
+    plugins: { legend: { display: false }, tooltip: { callbacks: { title: (it) => it.length ? `${fmt(it[0].parsed.x, 1)} min` : "" } } },
+    scales: { x: { type: "linear", min: 0, max: tr ? tr.series.t[tr.series.t.length - 1] : undefined, grid: { display: false }, ticks: { maxTicksLimit: 7, callback: (x) => `${fmt(x)}m` } },
+      y: { grid: { color: GRID }, ticks: { maxTicksLimit: 4 }, title: { display: false, text: yTitle } } },
+  });
+  const line = (id, key, color, unit, extra) => {
+    const s = tr.series, pts = s.t.map((x, i) => ({ x, y: s[key][i] })).filter((p) => p.y != null);
+    if (!pts.length) { const c = document.getElementById(id); if (c) c.parentElement.innerHTML = '<p class="modal-hint">Not reported on this trip.</p>'; return; }
+    const cfg = base(unit);
+    cfg.plugins.tooltip.callbacks.label = (c) => ` ${fmt(c.parsed.y, key === "soc" ? 0 : 1)} ${unit}`;
+    Object.assign(cfg.scales.y, extra || {});
+    makeChart(id, { type: "line", data: { datasets: [{ data: pts, borderColor: color, borderWidth: 2, pointRadius: 0, pointHitRadius: 8,
+      tension: 0.25, fill: key === "speed" ? "origin" : key === "kw" ? { target: { value: 0 } } : false,
+      backgroundColor: alpha(color, 0.16), spanGaps: false }] }, options: cfg });
+  };
+  if (sm) {
+    line("dive-speed", "speed", DIVE_C.speed, "km/h", { beginAtZero: true });
+    line("dive-power", "kw", DIVE_C.power, "kW");
+    line("dive-whkm", "whkm", DIVE_C.whkm, "Wh/km", { beginAtZero: true });
+    line("dive-soc", "soc", DIVE_C.soc, "%");
+  } else if (j.bands && j.bands.length) {
+    const bar = (id, key, color, unit, d) => {
+      const cfg = base(unit);
+      cfg.scales.x = { type: "category", grid: { display: false } };
+      cfg.plugins.tooltip.callbacks = { label: (c) => ` ${fmt(c.parsed.y, d)} ${unit}` };
+      makeChart(id, { type: "bar", data: { labels: j.bands.map((b) => b.band), datasets: [{ data: j.bands.map((b) => b[key]),
+        backgroundColor: color, borderRadius: 4, borderSkipped: "start", maxBarThickness: 22 }] }, options: cfg });
+    };
+    bar("dive-bkm", "km", DIVE_C.speed, "km", 2);
+    bar("dive-bwh", "whkm", DIVE_C.whkm, "Wh/km", 0);
+  }
+}
 function wireTripDiagButtons(root) {
   loadLiveViews();
   root.querySelectorAll(".trip-diag[data-trip-idx]").forEach((btn) => {
@@ -3027,6 +3138,9 @@ function renderLists(d) {
         ? `<button class="trip-diag" data-trip-idx="${i}" ` +
           `title="Copy this trip's diagnostics">⧉</button>`
         : "";
+      // The trip in depth: speed, power, Wh/km, battery, moving and waiting.
+      const diveBtn = t.id != null && !tripSelectMode && !STATIC_MODE
+        ? `<button class="trip-dive" data-trip-dive="${t.id}" title="Deep dive: charts and averages for this trip">📈</button>` : "";
       // Parked gap right before this trip, if it was long enough and
       // charge-free to count as vampire/standby drain (see
       // driving_analysis.vampire_drain()) — its own slim row rather than
@@ -3038,7 +3152,7 @@ function renderLists(d) {
         : "";
       return `${vampireNote}<li class="trip${tripSelectMode ? " selectable" : ""}">` +
         `<span class="trip-head">${check}${score || tripId ? `<span class="trip-badge">${score}${tripId}</span>` : ""}${dq}${distFlag}<span class="trip-route">${when}${t.route ? "<br>" + routeHtml : ""}${mapLink}</span></span>` +
-        `<span class="trip-meta">${t.distance_km} km · ${t.duration_min} min${speed}${kwh}${whkm}${soc}${cost}${tagChip}${editBtn}${spotBtn}${diagBtn}</span>${cond}</li>`;
+        `<span class="trip-meta">${t.distance_km} km · ${t.duration_min} min${speed}${kwh}${whkm}${soc}${cost}${tagChip}${editBtn}${spotBtn}${diagBtn}${diveBtn}</span>${cond}</li>`;
     })
     .join("");
   const list = document.getElementById("recentTrips");

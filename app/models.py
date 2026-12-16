@@ -643,6 +643,26 @@ class ServiceRecord(Base):
     notes: Mapped[str] = mapped_column(String(200), default="")
 
 
+class TraceChunk(Base):
+    """A stretch of a drive as the car streamed it, for a trip's deep dive.
+
+    The trips table keeps totals; the Live stream sees every second and kept
+    nothing. These are its samples, one every TRACE_STEP_SEC while the car
+    is out of Park or a Live drive is open, written a batch at a time:
+    ``data`` is a JSON list of [ts, speed_kmh, power_kw, odo_km, energy_kwh,
+    soc, climate (1/0/null), gear, lat, lon, outside_temp]. Read by time, so
+    a chunk needs no trip id and a trip's boundaries can move without it.
+    Nothing here enters a trip's own figures."""
+
+    __tablename__ = "trace_chunks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vin: Mapped[str] = mapped_column(String(32), index=True)
+    t0: Mapped[float] = mapped_column(Float, index=True)
+    t1: Mapped[float] = mapped_column(Float, index=True)
+    data: Mapped[str] = mapped_column(Text)
+
+
 class ParkPhoto(Base):
     """A photo of where the car was parked, taken on the phone with one tap
     on the parked Live page (the bay, the pillar number, the level sign).

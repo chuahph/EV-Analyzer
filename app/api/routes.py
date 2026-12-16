@@ -40,7 +40,7 @@ from ..config import get_settings
 from .. import database as db
 from ..database import engine, get_session
 from ..importer import ImportError_, parse_upload
-from ..models import (ArrivalTailSample, BatteryReading, Charge, Drive, ParkPhoto, Place,
+from ..models import (ArrivalTailSample, BatteryReading, Charge, Drive, ParkPhoto, Place, TraceChunk,
                       SecurityEvent, ServiceRecord, Vehicle)
 from ..schemas import ChargeOut, DriveOut, VehicleOut
 
@@ -15737,6 +15737,9 @@ def _telemetry_ingest(payload: dict, session: Session):
     seen["batches"] = int(seen.get("batches") or 0) + 1
     seen["records"] = int(seen.get("records") or 0) + len(kept)
     state.put(session, state.TELEMETRY_SEEN_KEY, _json.dumps(seen))
+    # The Live stream's drive samples since the last batch, for the trips'
+    # deep dive (committed here; on failure they wait for the next batch).
+    _trace_flush(session)
 
     return {"accepted": len(kept), "buffered": len(buffered),
             # Readings that arrived after their trip had been closed and were
@@ -17245,6 +17248,256 @@ def _live_mem_fold_locked(vin: str, created_at, fields: dict) -> None:
                 used = None
             if used is not None:
                 go["_od"] = (float(odo), used)
+    _trace_note(vin, car, stamp, snap)
+
+
+# ---- Drive traces: the Live stream's samples, kept for a trip's deep dive ----
+# One sample every TRACE_STEP_SEC (and on every gear change) while the car is
+# out of Park, moving, or in a Live drive. Taken after the drive logic and
+# never read by it: nothing here changes a trip, the gauge or the map.
+TRACE_STEP_SEC = 5.0
+TRACE_PENDING_MAX = 6000          # per car, about 8 h: a server that cannot write
+TRACE_KEEP_DAYS = 400
+_TRACE_PENDING: dict[str, list] = {}   # vin -> samples not yet written (under _LIVE_LOCK)
+_TRACE_PRUNED_AT = 0.0
+
+
+def _trace_note(vin: str, car: dict, stamp: float, snap: dict) -> None:
+    """Caller holds _LIVE_LOCK."""
+    try:
+        speed = float(snap.get("speed_kmh") or 0.0)
+        shift = snap.get("shift") or "P"
+        if car.get("_go") is None and shift == "P" and speed <= 0.0:
+            return
+        last_t, last_g = car.get("_tr_t") or 0.0, car.get("_tr_g")
+        if stamp - last_t < TRACE_STEP_SEC and shift == last_g:
+            return
+        car["_tr_t"], car["_tr_g"] = stamp, shift
+        kt = car.get("_kt") or {}
+        kw = None
+        sign = int(car.get("_sign") or 0)
+        try:
+            if sign and stamp - float(kt.get("PackCurrent") or 0.0) <= 10.0:
+                raw = float(car["PackVoltage"]) * float(car["PackCurrent"]) / 1000.0
+                kw = round(raw if sign > 0 else -raw, 2)
+        except (KeyError, TypeError, ValueError):
+            kw = None
+        loc = car.get("Location") if isinstance(car.get("Location"), dict) else {}
+        clim = snap.get("climate_on")
+        r = lambda x, n: round(float(x), n) if isinstance(x, (int, float)) else None   # noqa: E731
+        sample = [round(stamp, 1), r(speed, 1), kw, r(snap.get("odo_km"), 3), r(snap.get("energy_kwh"), 3),
+                  r(snap.get("battery_level") if snap.get("battery_level") is not None else snap.get("soc"), 1),
+                  (1 if clim else 0) if clim is not None else None, shift,
+                  r(loc.get("latitude"), 5), r(loc.get("longitude"), 5), r(snap.get("out_temp"), 1)]
+        pend = _TRACE_PENDING.setdefault(vin, [])
+        pend.append(sample)
+        if len(pend) > TRACE_PENDING_MAX:
+            del pend[: len(pend) - TRACE_PENDING_MAX]
+    except Exception:   # noqa: BLE001 - a sample is never worth a broken fold
+        pass
+
+
+def _trace_flush(session: Session | None = None) -> int:
+    """Write the waiting samples as one chunk per car. Own session unless one
+    is given (then committed here). Never raises; on failure the samples go
+    back to wait for the next try."""
+    global _TRACE_PRUNED_AT
+    with _LIVE_LOCK:
+        pending = {v: s for v, s in _TRACE_PENDING.items() if s}
+        for v in pending:
+            _TRACE_PENDING[v] = []
+    if not pending:
+        return 0
+    from ..database import SessionLocal
+    own = session is None
+    s = SessionLocal() if own else session
+    try:
+        for v, samples in pending.items():
+            s.add(TraceChunk(vin=v, t0=float(samples[0][0]), t1=float(samples[-1][0]),
+                             data=_json_mod.dumps(samples, separators=(",", ":"))))
+        if time.time() - _TRACE_PRUNED_AT > 86400:
+            _TRACE_PRUNED_AT = time.time()
+            s.query(TraceChunk).filter(TraceChunk.t1 < time.time() - TRACE_KEEP_DAYS * 86400).delete()
+        s.commit()
+        return sum(len(x) for x in pending.values())
+    except Exception:   # noqa: BLE001 - kept for the next try
+        try:
+            s.rollback()
+        except Exception:   # noqa: BLE001
+            pass
+        with _LIVE_LOCK:
+            for v, samples in pending.items():
+                _TRACE_PENDING[v] = (samples + _TRACE_PENDING.get(v, []))[-TRACE_PENDING_MAX:]
+        return 0
+    finally:
+        if own:
+            s.close()
+
+
+TRACE_GAP_SEC = 30.0       # a longer step between samples is a gap, not time measured
+TRACE_SERIES_MAX = 720     # points sent to the phone per series
+
+
+def _trace_samples(vin: str, t0: float, t1: float, session: Session) -> list:
+    """The stored and still-waiting samples for ``vin`` between t0 and t1, in
+    time order, one per timestamp."""
+    rows = session.scalars(select(TraceChunk).where(
+        TraceChunk.vin == vin, TraceChunk.t1 >= t0, TraceChunk.t0 <= t1)).all()
+    out: dict[float, list] = {}
+    for row in rows:
+        try:
+            for smp in _json_mod.loads(row.data or "[]"):
+                if isinstance(smp, list) and len(smp) >= 8 and t0 <= float(smp[0]) <= t1:
+                    out[float(smp[0])] = smp
+        except ValueError:
+            continue
+    with _LIVE_LOCK:
+        for smp in _TRACE_PENDING.get(vin, []):
+            if t0 <= float(smp[0]) <= t1:
+                out[float(smp[0])] = smp
+    return [out[k] for k in sorted(out)]
+
+
+def _trace_summary(smps: list) -> dict:
+    """Moving, waiting, energy and climate from a drive's samples."""
+    mov = wait = park = gap = clim_on = clim_known = 0.0
+    e_mov = e_wait = regen = e_secs = 0.0
+    stops, standing_since, moving_before = 0, None, False
+    for a, b in zip(smps, smps[1:]):
+        dt = float(b[0]) - float(a[0])
+        if dt <= 0:
+            continue
+        if dt > TRACE_GAP_SEC:
+            gap += dt
+            continue
+        v, gear = float(a[1] or 0.0), a[7]
+        moving = v > 0.5
+        if moving:
+            mov += dt
+        elif gear == "P":
+            park += dt
+        else:
+            wait += dt
+        # A stop: coming to rest after moving, counted once it lasts 3 s.
+        if moving:
+            moving_before, standing_since = True, None
+        else:
+            standing_since = standing_since if standing_since is not None else float(a[0])
+            if moving_before and float(b[0]) - standing_since >= 3.0:
+                stops += 1
+                moving_before = False
+        if a[6] is not None:
+            clim_known += dt
+            clim_on += dt if a[6] else 0.0
+        if a[2] is not None and b[2] is not None:
+            kwh = (float(a[2]) + float(b[2])) / 2.0 * dt / 3600.0
+            e_secs += dt
+            if kwh < 0:
+                regen -= kwh
+            if moving:
+                e_mov += kwh
+            else:
+                e_wait += kwh
+    odo = [float(x[3]) for x in smps if x[3] is not None]
+    km = (odo[-1] - odo[0]) if len(odo) >= 2 else None
+    speeds = [float(x[1] or 0.0) for x in smps]
+    pw_m = [float(x[2]) for x in smps if x[2] is not None and float(x[1] or 0) > 0.5]
+    pw_w = [float(x[2]) for x in smps if x[2] is not None and float(x[1] or 0) <= 0.5 and x[7] != "P"]
+    soc = [float(x[5]) for x in smps if x[5] is not None]
+    temp = [float(x[10]) for x in smps if len(x) > 10 and x[10] is not None]
+    span = float(smps[-1][0]) - float(smps[0][0]) if len(smps) > 1 else 0.0
+    r = lambda x, n=1: round(x, n) if x is not None else None   # noqa: E731
+    return {
+        "span_min": r(span / 60.0), "moving_min": r(mov / 60.0), "waiting_min": r(wait / 60.0),
+        "parked_min": r(park / 60.0), "gap_min": r(gap / 60.0),
+        "moving_pct": r(100.0 * mov / (mov + wait + park)) if mov + wait + park > 0 else None,
+        "stops": stops, "km": r(km, 2),
+        "avg_moving_kmh": r(km / (mov / 3600.0)) if km and mov > 0 else None,
+        "max_kmh": r(max(speeds)) if speeds else None,
+        "kwh_power": r(e_mov + e_wait, 3) if e_secs > 0 else None,
+        "kwh_moving": r(e_mov, 3) if e_secs > 0 else None,
+        "kwh_waiting": r(e_wait, 3) if e_secs > 0 else None,
+        "kwh_regen": r(regen, 3) if e_secs > 0 else None,
+        "power_cover_pct": r(100.0 * e_secs / span) if span > 0 else None,
+        "whkm_moving": r(e_mov * 1000.0 / km) if km and km > 0.05 and e_secs > 0 else None,
+        "avg_kw_moving": r(sum(pw_m) / len(pw_m), 2) if pw_m else None,
+        "avg_kw_waiting": r(sum(pw_w) / len(pw_w), 2) if pw_w else None,
+        "max_kw": r(max(float(x[2]) for x in smps if x[2] is not None), 1) if any(x[2] is not None for x in smps) else None,
+        "climate_on_min": r(clim_on / 60.0) if clim_known > 0 else None,
+        "climate_on_pct": r(100.0 * clim_on / clim_known) if clim_known > 0 else None,
+        "soc_start": soc[0] if soc else None, "soc_end": soc[-1] if soc else None,
+        "temp_avg": r(sum(temp) / len(temp)) if temp else None,
+    }
+
+
+def _trace_series(smps: list) -> dict:
+    """The samples as chart series against minutes from the first, at most
+    TRACE_SERIES_MAX points; Wh/km is the running figure (energy so far over
+    distance so far), from the summed power."""
+    if not smps:
+        return {}
+    t0 = float(smps[0][0])
+    odo0 = next((float(x[3]) for x in smps if x[3] is not None), None)
+    e_sum, run_wh = 0.0, []
+    for i, x in enumerate(smps):
+        if i:
+            a, dt = smps[i - 1], float(x[0]) - float(smps[i - 1][0])
+            if 0 < dt <= TRACE_GAP_SEC and a[2] is not None and x[2] is not None:
+                e_sum += (float(a[2]) + float(x[2])) / 2.0 * dt / 3600.0
+        d = (float(x[3]) - odo0) if x[3] is not None and odo0 is not None else None
+        run_wh.append(round(e_sum * 1000.0 / d, 1) if d and d >= 0.3 else None)
+    step = max(1, -(-len(smps) // TRACE_SERIES_MAX))
+    idx = list(range(0, len(smps), step))
+    if idx[-1] != len(smps) - 1:
+        idx.append(len(smps) - 1)
+    pick = lambda k: [smps[i][k] for i in idx]   # noqa: E731
+    return {"t": [round((float(smps[i][0]) - t0) / 60.0, 2) for i in idx],
+            "speed": pick(1), "kw": pick(2), "soc": pick(5), "climate": pick(6), "gear": pick(7),
+            "whkm": [run_wh[i] for i in idx],
+            "km": [round(float(smps[i][3]) - odo0, 2) if smps[i][3] is not None and odo0 is not None else None for i in idx]}
+
+
+@router.get("/trip-trace")
+def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_session)):
+    """One trip in depth: speed, power, running Wh/km, battery and climate
+    over the drive with moving/waiting averages, from the Live stream's
+    samples; for a trip from before they were kept, its speed bands. The
+    trip's own figures come from the trip, unchanged."""
+    d = session.get(Drive, drive_id)
+    if d is None:
+        raise HTTPException(404, "No such trip.")
+    veh = session.get(Vehicle, d.vehicle_id)
+    dist = float(d.distance_km or 0.0)
+    kwh = float(d.energy_used_kwh or 0.0)
+    trip = {"id": d.id, "start_time": d.start_time.isoformat(timespec="minutes") if d.start_time else None,
+            "end_time": d.end_time.isoformat(timespec="minutes") if d.end_time else None,
+            "route": " → ".join(x for x in (d.start_location, d.end_location) if x),
+            "distance_km": round(dist, 2), "duration_min": round(float(d.duration_min or 0.0), 1),
+            "energy_kwh": round(kwh, 3), "wh_per_km": round(kwh * 1000.0 / dist, 1) if dist > 0.05 and kwh > 0 else None,
+            "avg_kmh": d.avg_speed_kmh, "max_kmh": d.max_speed_kmh,
+            "soc_start": d.start_soc, "soc_end": d.end_soc,
+            "climate_min": d.climate_min, "idle_min": d.idle_min if d.idle_tracked else None,
+            "stops": d.stop_count, "out_temp": d.outside_temp_c}
+    trace = None
+    if veh is not None and veh.vin and d.start_time and d.end_time:
+        t0, t1 = sync_mod.to_epoch(d.start_time) - 30.0, sync_mod.to_epoch(d.end_time) + 30.0
+        smps = _trace_samples(veh.vin, t0, t1, session)
+        if len(smps) >= 3:
+            trace = {"points": len(smps), "summary": _trace_summary(smps), "series": _trace_series(smps)}
+    bands = None
+    prof = driving_analysis.speed_profile_of(d)
+    if prof:
+        bands = []
+        for edge in sorted(prof, key=lambda k: float(k)):
+            b = prof[edge] or {}
+            lo = int(float(edge))
+            km_b, min_b, kwh_b = float(b.get("km") or 0), float(b.get("min") or 0), float(b.get("kwh") or 0)
+            if km_b <= 0 and min_b <= 0:
+                continue
+            bands.append({"band": f"{lo}–{lo + 10}" if lo < 160 else "160+", "km": round(km_b, 2),
+                          "min": round(min_b, 1), "kwh": round(kwh_b, 3),
+                          "whkm": round(kwh_b * 1000.0 / km_b, 1) if km_b >= 0.05 else None})
+    return {"trip": trip, "trace": trace, "bands": bands}
 
 
 @router.post("/telemetry/live")
