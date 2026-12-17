@@ -1969,45 +1969,76 @@ async function tripDiveOpen(id) {
     // line, and the bars' values (all of them when there are few, else the
     // three biggest and the biggest regen).
     const diveLabels = { id: "diveLabels", afterDatasetsDraw(chart) {
-      const ctx = chart.ctx;
-      ctx.save(); ctx.font = "600 9px " + Chart.defaults.font.family; ctx.fillStyle = "#cbd5e1"; ctx.textAlign = "center";
-      const put = (el, txt, dy) => { if (el && txt != null) ctx.fillText(txt, Math.min(Math.max(el.x, chart.chartArea.left + 12), chart.chartArea.right - 12), el.y + dy); };
+      // Small value labels along each line and across the bars, placed by
+      // on-screen distance so none run into another: the important ones
+      // first (top speed, each line's ends, the biggest bars), then more in
+      // between wherever there is room.
+      const ctx = chart.ctx, A = chart.chartArea;
+      ctx.save(); ctx.font = "600 9px " + Chart.defaults.font.family; ctx.textAlign = "center";
+      const placed = {};
+      const fits = (row, x, w) => (placed[row] || []).every(([px, pw]) => Math.abs(px - x) >= (pw + w) / 2 + 4);
+      const put = (row, el, txt, dy, color, force) => {
+        if (!el || txt == null || el.x == null) return false;
+        const x = Math.min(Math.max(el.x, A.left + 12), A.right - 12), w = ctx.measureText(txt).width;
+        if (!force && !fits(row, x, w)) return false;
+        (placed[row] = placed[row] || []).push([x, w]);
+        ctx.fillStyle = color || "#cbd5e1"; ctx.fillText(txt, x, el.y + dy);
+        return true;
+      };
       chart.data.datasets.forEach((ds, di) => {
         const meta = chart.getDatasetMeta(di), d = ds.data;
         if (!meta || meta.hidden || !d.length) return;
+        const row = ds.yAxisID;
         if (ds.type === "line") {
-          const ys = d.map((p) => p.y);
-          if (ds.label === "Speed") { const i = ys.indexOf(Math.max(...ys)); put(meta.data[i], `max ${fmt(ys[i])}`, -5); }
-          else {
-            const last = d.length - 1;
-            put(meta.data[last], fmt(ys[last], ds.label === "Battery" ? 1 : 0), -6);
-            if (ds.label === "Battery") put(meta.data[0], fmt(ys[0], 1), -6);
+          const ys = d.map((p) => p.y), dec = ds.label === "Battery" ? 1 : 0, last = d.length - 1;
+          const lab = (i) => fmt(ys[i], dec);
+          if (ds.label === "Speed") {
+            const i = ys.indexOf(Math.max(...ys));
+            put(row, meta.data[i], `max ${lab(i)}`, -5, "#e6e9ef", true);
+            // Then each stretch's peak: the highest point every ~50 px.
+            const step = Math.max(1, Math.round(d.length * 50 / Math.max(A.right - A.left, 1)));
+            for (let a = 0; a < d.length; a += step) {
+              let k = a;
+              for (let j = a; j < Math.min(a + step, d.length); j++) if (ys[j] > ys[k]) k = j;
+              if (ys[k] > 3) put(row, meta.data[k], lab(k), -5);
+            }
+            // And the dips under the line: each stretch's slowest point when
+            // it is well below its peak (a slow-down, or 0 at a stop).
+            for (let a = 0; a < d.length; a += step) {
+              let lo = a, hi = a;
+              for (let j = a; j < Math.min(a + step, d.length); j++) { if (ys[j] < ys[lo]) lo = j; if (ys[j] > ys[hi]) hi = j; }
+              if (ys[hi] - ys[lo] >= 15 && lo > 0 && lo < last) put(row + "-", meta.data[lo], lab(lo), 11, "#94a3b8");
+            }
+          } else {
+            put(row, meta.data[last], lab(last), -6, "#e6e9ef", true);
+            if (ds.label === "Battery") put(row, meta.data[0], lab(0), -6, "#e6e9ef", true);
+            // In between: a value about every 55 px along the line.
+            const step = Math.max(1, Math.round(d.length * 55 / Math.max(A.right - A.left, 1)));
+            for (let i = step; i < last - step / 2; i += step) put(row, meta.data[i], lab(i), -6);
           }
           return;
         }
-        if (ds.label === "Climate on") return;
-        const vals = d.map((p) => p.y || 0);
-        const many = vals.length > 14;
-        // The biggest bars, never two within 3 bars of each other (their
-        // numbers would run into one another on a phone).
-        const top = [];
-        if (many) {
-          vals.map((x, i) => [x, i]).filter(([x]) => x > 0).sort((a, b) => b[0] - a[0]).forEach(([, i]) => {
-            if (top.length < 3 && top.every((j) => Math.abs(j - i) >= 3)) top.push(i);
-          });
-        } else vals.forEach((x, i) => { if (Math.abs(x) >= 1) top.push(i); });
         if (ds.label === "Regen") {
-          const i = vals.indexOf(Math.min(...vals));
-          if (vals[i] < -1) put(meta.data[i], fmt(vals[i]), 11);
+          const vals = d.map((p) => p.y || 0);
+          vals.map((x, i) => [x, i]).filter(([x]) => x < -1).sort((a, b) => a[0] - b[0])
+            .forEach(([x, i]) => put("yE-", { x: meta.data[i].x, y: meta.data[i].y }, fmt(x), 11, "#86efac"));
           return;
         }
-        if (ds.label !== "Energy moving") return;   // one label per stack: its total
-        top.forEach((i) => {
-          const tot = chart.data.datasets.filter((x) => x.yAxisID === "yE" && x.label !== "Regen").reduce((a, x) => a + ((x.data[i] && x.data[i].y) || 0), 0);
-          const topEl = chart.data.datasets.map((x, k) => (x.yAxisID === "yE" && x.label === "Energy waiting" ? chart.getDatasetMeta(k).data[i] : null)).find(Boolean);
-          const el = topEl && topEl.y < meta.data[i].y ? topEl : meta.data[i];
-          put({ x: meta.data[i].x, y: Math.min(el.y, meta.data[i].y) }, fmt(tot), -3);
-        });
+        if (ds.label === "Climate on") {
+          // Only where it changes: the first bar, and each bar unlike the one before.
+          d.forEach((p, i) => {
+            if (p.y == null) return;
+            if (i === 0 || d[i - 1].y == null || Math.abs(p.y - d[i - 1].y) >= 10) put(row, meta.data[i], `${fmt(p.y)}%`, -3);
+          });
+          return;
+        }
+        if (ds.label !== "Energy moving") return;   // one label per stack: its total, on top
+        const tot = d.map((p, i) => chart.data.datasets.filter((x) => x.yAxisID === "yE" && x.label !== "Regen")
+          .reduce((a, x) => a + ((x.data[i] && x.data[i].y) || 0), 0));
+        const topY = (i) => Math.min(...chart.data.datasets.map((x, k) => (x.yAxisID === "yE" && x.label !== "Regen"
+          ? (chart.getDatasetMeta(k).data[i] || {}).y : Infinity)).filter((y) => y != null));
+        tot.map((x, i) => [x, i]).filter(([x]) => x >= 1).sort((a, b) => b[0] - a[0])
+          .forEach(([x, i], n) => put(row, { x: meta.data[i].x, y: topY(i) }, fmt(x), -3, n < 1 ? "#e6e9ef" : "#cbd5e1", n < 1));
       });
       ctx.restore();
     } };
