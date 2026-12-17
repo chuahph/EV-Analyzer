@@ -3884,3 +3884,11 @@ body.gl-dim #spot-auto { opacity: 1; filter: none; }
 .dive-legend i.ln { height: 3px; border-radius: 2px; vertical-align: 3px; }
 /* The combined drive chart is tall on purpose: a row per measure. */
 .dive-chart.mix canvas { max-height: none; }
+.dive-seg { color: #fff; font-size: 10px; font-weight: 600; line-height: 14px; text-align: center; overflow: hidden; white-space: nowrap; }
+.dive-table-wrap { overflow-x: auto; }
+.dive-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dive-table th { text-align: right; color: var(--muted); font-weight: 600; font-size: 11px; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.dive-table td { text-align: right; padding: 6px; border-bottom: 1px solid var(--border); color: var(--text); font-variant-numeric: tabular-nums; vertical-align: top; }
+.dive-table td:first-child, .dive-table th:first-child { text-align: left; }
+.dive-table td small { color: var(--muted); font-size: 10px; }
+.dive-table td em { display: block; font-style: normal; font-size: 10px; color: var(--muted); }

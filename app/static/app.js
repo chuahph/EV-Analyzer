@@ -1846,8 +1846,8 @@ async function tripDiveOpen(id) {
       ${tile("Distance", v(t.distance_km, 1), "km")}
       ${tile("Time", v(t.duration_min), "min")}
       ${tile("Energy", v(t.energy_kwh, 2), "kWh")}
-      ${tile("Efficiency", v(t.wh_per_km, 1), "Wh/km")}
-      ${tile("Avg speed", v(t.avg_kmh), "km/h")}
+      ${tile("Efficiency", v(t.wh_per_km, 1), "Wh/km", "all energy ÷ km, waits and climate included")}
+      ${tile("Avg speed", v(t.avg_kmh), "km/h", "km ÷ the whole trip's time, waits included")}
       ${tile("Top speed", v(t.max_kmh), "km/h")}
       ${tile("Battery used", v(socUsed, 1), "%", t.soc_start != null ? `${fmt(t.soc_start)}% → ${fmt(t.soc_end)}%` : "")}
       ${tile("Outside", v(t.out_temp), "°C")}
@@ -1869,21 +1869,28 @@ async function tripDiveOpen(id) {
   if (sm) {
     const tot = (sm.moving_min || 0) + (sm.waiting_min || 0) + (sm.parked_min || 0);
     const seg = (k, m, label) => (m > 0 && tot > 0
-      ? `<span class="dive-seg" style="flex:${m};background:${DIVE_C[k]}" title="${label}: ${fmt(m, 1)} min"></span>` : "");
+      ? `<span class="dive-seg" style="flex:${m};background:${DIVE_C[k]}" title="${label}: ${fmt(m, 1)} min">${m / tot >= 0.14 ? `${fmt(m, 1)} min` : ""}</span>` : "");
     const lab = (k, m, label) => (m > 0 ? `<span><i style="background:${DIVE_C[k]}"></i>${label} <b>${fmt(m, 1)} min</b> · ${fmt(100 * m / tot)}%</span>` : "");
     html += `<h3 class="dive-h">Moving and waiting</h3>
       <div class="dive-split">${seg("moving", sm.moving_min, "Moving")}${seg("waiting", sm.waiting_min, "Waiting in gear")}${seg("parked", sm.parked_min, "In P")}</div>
       <div class="dive-legend">${lab("moving", sm.moving_min, "Moving")}${lab("waiting", sm.waiting_min, "Waiting in gear")}${lab("parked", sm.parked_min, "In P")}</div>
       <div class="dive-tiles">
-        ${tile("Avg moving speed", v(sm.avg_moving_kmh), "km/h", "speed while the wheels turn")}
+        ${tile("Avg moving speed", v(sm.avg_moving_kmh), "km/h", "km ÷ time moving only, waits left out")}
         ${tile("Stops", v(sm.stops), "", "came to rest, 3 s or more")}
-        ${tile("Wh/km moving", v(sm.whkm_moving), "Wh/km", "driving only, waits left out")}
+        ${tile("Wh/km moving", v(sm.whkm_moving), "Wh/km", "energy while moving ÷ km, energy spent waiting left out")}
         ${tile("Power moving", v(sm.avg_kw_moving, 1), "kW avg")}
         ${tile("Power waiting", v(sm.avg_kw_waiting, 1), "kW avg", "climate and the car's own draw")}
         ${tile("Energy waiting", v(sm.kwh_waiting, 2), "kWh", sm.kwh_power ? `${fmt(100 * (sm.kwh_waiting || 0) / sm.kwh_power)}% of the drive's` : "")}
         ${tile("Regen", v(sm.kwh_regen, 2), "kWh", "put back by braking")}
         ${tile("Climate on", v(sm.climate_on_pct), "%", sm.climate_on_min != null ? `${fmt(sm.climate_on_min)} min` : "")}
       </div>
+      ${(tr.stats || []).length ? `<h3 class="dive-h">Min · average · max</h3>
+      <div class="dive-table-wrap"><table class="dive-table"><thead><tr><th></th><th>Min</th><th>Avg</th><th>Max</th></tr></thead><tbody>
+        ${tr.stats.map((r) => `<tr><td>${h(r.name)} <small>${h(r.unit)}</small>${r.note ? `<em>${h(r.note)}</em>` : ""}</td>
+          <td>${v(r.min, r.unit === "kW" || r.unit === "%" || r.unit === "°C" ? 1 : 0)}</td>
+          <td>${r.name === "Battery" && sm.soc_start != null ? `${fmt(sm.soc_start, 1)} → ${fmt(sm.soc_end, 1)}` : v(r.avg, r.unit === "kW" || r.unit === "%" || r.unit === "°C" ? 1 : 0)}</td>
+          <td>${v(r.max, r.unit === "kW" || r.unit === "%" || r.unit === "°C" ? 1 : 0)}</td></tr>`).join("")}
+      </tbody></table></div>` : ""}
       <h3 class="dive-h">The drive, minute by minute <small>tap or slide across to read every row at that moment</small></h3>
       <div class="dive-legend">
         <span><i style="background:${DIVE_C.moving}"></i>Energy moving</span>
@@ -1958,7 +1965,53 @@ async function tripDiveOpen(id) {
       Object.values(chart.scales).forEach((sc) => { if (sc.options._rowName) ctx.fillText(sc.options._rowName, chart.chartArea.left + 4, sc.top + 2); });
       ctx.restore();
     } };
-    makeChart("dive-mix", { data: { datasets }, plugins: [diveCrosshair, diveRowNames], options: {
+    // Small value labels, selectively: the top speed and the end of each
+    // line, and the bars' values (all of them when there are few, else the
+    // three biggest and the biggest regen).
+    const diveLabels = { id: "diveLabels", afterDatasetsDraw(chart) {
+      const ctx = chart.ctx;
+      ctx.save(); ctx.font = "600 9px " + Chart.defaults.font.family; ctx.fillStyle = "#cbd5e1"; ctx.textAlign = "center";
+      const put = (el, txt, dy) => { if (el && txt != null) ctx.fillText(txt, Math.min(Math.max(el.x, chart.chartArea.left + 12), chart.chartArea.right - 12), el.y + dy); };
+      chart.data.datasets.forEach((ds, di) => {
+        const meta = chart.getDatasetMeta(di), d = ds.data;
+        if (!meta || meta.hidden || !d.length) return;
+        if (ds.type === "line") {
+          const ys = d.map((p) => p.y);
+          if (ds.label === "Speed") { const i = ys.indexOf(Math.max(...ys)); put(meta.data[i], `max ${fmt(ys[i])}`, -5); }
+          else {
+            const last = d.length - 1;
+            put(meta.data[last], fmt(ys[last], ds.label === "Battery" ? 1 : 0), -6);
+            if (ds.label === "Battery") put(meta.data[0], fmt(ys[0], 1), -6);
+          }
+          return;
+        }
+        if (ds.label === "Climate on") return;
+        const vals = d.map((p) => p.y || 0);
+        const many = vals.length > 14;
+        // The biggest bars, never two within 3 bars of each other (their
+        // numbers would run into one another on a phone).
+        const top = [];
+        if (many) {
+          vals.map((x, i) => [x, i]).filter(([x]) => x > 0).sort((a, b) => b[0] - a[0]).forEach(([, i]) => {
+            if (top.length < 3 && top.every((j) => Math.abs(j - i) >= 3)) top.push(i);
+          });
+        } else vals.forEach((x, i) => { if (Math.abs(x) >= 1) top.push(i); });
+        if (ds.label === "Regen") {
+          const i = vals.indexOf(Math.min(...vals));
+          if (vals[i] < -1) put(meta.data[i], fmt(vals[i]), 11);
+          return;
+        }
+        if (ds.label !== "Energy moving") return;   // one label per stack: its total
+        top.forEach((i) => {
+          const tot = chart.data.datasets.filter((x) => x.yAxisID === "yE" && x.label !== "Regen").reduce((a, x) => a + ((x.data[i] && x.data[i].y) || 0), 0);
+          const topEl = chart.data.datasets.map((x, k) => (x.yAxisID === "yE" && x.label === "Energy waiting" ? chart.getDatasetMeta(k).data[i] : null)).find(Boolean);
+          const el = topEl && topEl.y < meta.data[i].y ? topEl : meta.data[i];
+          put({ x: meta.data[i].x, y: Math.min(el.y, meta.data[i].y) }, fmt(tot), -3);
+        });
+      });
+      ctx.restore();
+    } };
+    makeChart("dive-mix", { data: { datasets }, plugins: [diveCrosshair, diveRowNames, diveLabels], options: {
       animation: false, maintainAspectRatio: false, responsive: true,
       interaction: { mode: "diveX", intersect: false },
       plugins: { legend: { display: false }, tooltip: { mode: "diveX", callbacks: {

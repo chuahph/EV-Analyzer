@@ -15109,6 +15109,10 @@ def test_trip_trace_keeps_the_live_samples_and_sums_a_trip():
         assert sm["avg_kw_moving"] == 10.0 and sm["avg_kw_waiting"] == 2.0
         assert sm["climate_on_pct"] == 100.0
         assert len(tr["series"]["speed"]) == len(tr["series"]["t"]) == tr["points"]
+        st = {r["name"]: r for r in tr["stats"]}
+        assert st["Speed while moving"]["max"] == st["Speed, whole trip"]["max"] > 0
+        assert st["Speed, whole trip"]["min"] == 0.0 and st["Speed while moving"]["min"] > 0
+        assert st["Power"]["max"] == 10.0 and st["Power"]["min"] == 2.0
         bn = tr["bins"]
         assert bn["width_min"] == 1 and len(bn["t"]) == len(bn["moving"]) == len(bn["climate"])
         # The minute bins add up to the summary's energy (regen counted back).

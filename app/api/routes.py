@@ -17492,6 +17492,50 @@ def _trace_bins(smps: list) -> dict:
             "climate": [round(c / k, 2) if k > 0 else None for c, k in zip(clim, known)]}
 
 
+def _trace_stats(smps: list, trace: dict, trip: dict) -> list[dict]:
+    """Minimum, average and maximum of each measure over the drive, for the
+    deep dive's table. Averages that the trip itself states (speed, Wh/km)
+    are the trip's, so the table and the trip card never disagree."""
+    sm, bn = trace["summary"], trace.get("bins") or {}
+    r = lambda x, n=1: round(float(x), n) if x is not None else None   # noqa: E731
+    sp = [float(x[1] or 0.0) for x in smps]
+    spm = [v for v in sp if v > 0.5]
+    kw = [float(x[2]) for x in smps if x[2] is not None]
+    soc = [float(x[5]) for x in smps if x[5] is not None]
+    tmp = [float(x[10]) for x in smps if len(x) > 10 and x[10] is not None]
+    # Running Wh/km once a kilometre is behind the car: the first few hundred
+    # metres swing wildly (a few Wh over a few metres).
+    wh = [w for w, k in zip(trace["series"].get("whkm") or [], trace["series"].get("km") or [])
+          if w is not None and k is not None and k >= 1.0]
+    per_bin = [(m or 0) + (w or 0) + (g or 0) for m, w, g in zip(bn.get("moving") or [], bn.get("waiting") or [], bn.get("regen") or [])]
+    per_bin = [x * 1000.0 for x in per_bin]
+    width = bn.get("width_min") or 1
+    span_h = (sm.get("span_min") or 0) / 60.0
+    rows = [
+        {"name": "Speed, whole trip", "unit": "km/h", "min": r(min(sp)) if sp else None,
+         "avg": trip.get("avg_kmh"), "max": r(max(sp)) if sp else None,
+         "note": "distance over the whole time, waits included"},
+        {"name": "Speed while moving", "unit": "km/h", "min": r(min(spm)) if spm else None,
+         "avg": sm.get("avg_moving_kmh"), "max": r(max(spm)) if spm else None,
+         "note": "only while the wheels turn"},
+        {"name": "Power", "unit": "kW", "min": r(min(kw)) if kw else None,
+         "avg": r((sm.get("kwh_power") or 0) / span_h, 1) if kw and span_h > 0 else None,
+         "max": r(max(kw)) if kw else None, "note": "below 0 is regen"},
+        {"name": "Wh/km so far", "unit": "Wh/km", "min": r(min(wh), 0) if wh else None,
+         "avg": trip.get("wh_per_km"), "max": r(max(wh), 0) if wh else None,
+         "note": "after the first km; average is the trip's"},
+        {"name": f"Energy per {width} min", "unit": "Wh", "min": r(min(per_bin), 0) if per_bin else None,
+         "avg": r(sum(per_bin) / len(per_bin), 0) if per_bin else None,
+         "max": r(max(per_bin), 0) if per_bin else None, "note": "after regen"},
+        {"name": "Battery", "unit": "%", "min": r(min(soc)) if soc else None, "avg": None,
+         "max": r(max(soc)) if soc else None, "note": "start to end"},
+    ]
+    if tmp:
+        rows.append({"name": "Outside", "unit": "°C", "min": r(min(tmp)), "avg": r(sum(tmp) / len(tmp)),
+                     "max": r(max(tmp)), "note": ""})
+    return rows
+
+
 @router.get("/trip-trace")
 def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_session)):
     """One trip in depth: speed, power, running Wh/km, battery and climate
@@ -17533,6 +17577,7 @@ def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_sessio
         if len(smps) >= 3:
             trace = {"points": len(smps), "summary": _trace_summary(smps), "series": _trace_series(smps),
                      "bins": _trace_bins(smps)}
+            trace["stats"] = _trace_stats(smps, trace, trip)
             # The money behind the split, at the trip's own price per kWh.
             sm, rate = trace["summary"], trip.get("rate_kwh")
             if rate and sm.get("kwh_power"):
