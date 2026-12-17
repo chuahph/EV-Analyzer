@@ -17265,6 +17265,25 @@ _TRACE_PRUNED_AT = 0.0
 def _trace_note(vin: str, car: dict, stamp: float, snap: dict) -> None:
     """Caller holds _LIVE_LOCK."""
     try:
+        # The pack's energy summed over EVERY power reading (about one a
+        # second), not only at the samples: 5-second snapshots missed part of
+        # city driving's swings and came to 13% under the trip (17 Dec,
+        # #3483). The same sum the Live page keeps, which matched the car's
+        # own trip meter within 1%. Each sample carries the running total.
+        kt = car.get("_kt") or {}
+        sign = int(car.get("_sign") or 0)
+        pc_t = float(kt.get("PackCurrent") or 0.0)
+        if sign and pc_t and pc_t != car.get("_tr_pct"):
+            car["_tr_pct"] = pc_t
+            try:
+                raw_now = float(car["PackVoltage"]) * float(car["PackCurrent"]) / 1000.0
+                kw_now = raw_now if sign > 0 else -raw_now
+                last = car.get("_tr_p")
+                if last and 0.0 < pc_t - last[0] <= 10.0:
+                    car["_tr_e"] = float(car.get("_tr_e") or 0.0) + (last[1] + kw_now) / 2.0 * (pc_t - last[0]) / 3600.0
+                car["_tr_p"] = (pc_t, kw_now)
+            except (KeyError, TypeError, ValueError):
+                pass
         speed = float(snap.get("speed_kmh") or 0.0)
         shift = snap.get("shift") or "P"
         if car.get("_go") is None and shift == "P" and speed <= 0.0:
@@ -17273,9 +17292,7 @@ def _trace_note(vin: str, car: dict, stamp: float, snap: dict) -> None:
         if stamp - last_t < TRACE_STEP_SEC and shift == last_g:
             return
         car["_tr_t"], car["_tr_g"] = stamp, shift
-        kt = car.get("_kt") or {}
         kw = None
-        sign = int(car.get("_sign") or 0)
         try:
             if sign and stamp - float(kt.get("PackCurrent") or 0.0) <= 10.0:
                 raw = float(car["PackVoltage"]) * float(car["PackCurrent"]) / 1000.0
@@ -17288,7 +17305,10 @@ def _trace_note(vin: str, car: dict, stamp: float, snap: dict) -> None:
         sample = [round(stamp, 1), r(speed, 1), kw, r(snap.get("odo_km"), 3), r(snap.get("energy_kwh"), 3),
                   r(snap.get("battery_level") if snap.get("battery_level") is not None else snap.get("soc"), 1),
                   (1 if clim else 0) if clim is not None else None, shift,
-                  r(loc.get("latitude"), 5), r(loc.get("longitude"), 5), r(snap.get("out_temp"), 1)]
+                  r(loc.get("latitude"), 5), r(loc.get("longitude"), 5), r(snap.get("out_temp"), 1),
+                  # The running energy total, while power is arriving.
+                  round(float(car.get("_tr_e") or 0.0), 5)
+                  if car.get("_tr_p") and stamp - car["_tr_p"][0] <= 10.0 else None]
         pend = _TRACE_PENDING.setdefault(vin, [])
         pend.append(sample)
         if len(pend) > TRACE_PENDING_MAX:
@@ -17373,8 +17393,14 @@ def _trace_intervals(smps: list, trip_kwh: float | None = None) -> list[dict]:
         gap = dt > TRACE_GAP_SEC
         moved = a[3] is not None and b[3] is not None and float(b[3]) - float(a[3]) > 0.005
         moving = moved if gap else v > 0.5
-        measured = dt > 0 and not gap and a[2] is not None and b[2] is not None
-        kwh = (float(a[2]) + float(b[2])) / 2.0 * dt / 3600.0 if measured else None
+        # The running total of every power reading where both samples carry
+        # it (from 17 Dec); else the two samples' power, averaged.
+        if dt > 0 and not gap and len(a) > 11 and len(b) > 11 and a[11] is not None and b[11] is not None \
+                and float(b[11]) >= float(a[11]) - 1.0:
+            measured, kwh = True, float(b[11]) - float(a[11])
+        else:
+            measured = dt > 0 and not gap and a[2] is not None and b[2] is not None
+            kwh = (float(a[2]) + float(b[2])) / 2.0 * dt / 3600.0 if measured else None
         iv.append({"t": float(a[0]), "dt": max(dt, 0.0), "moving": moving, "parked": a[7] == "P" and not moving,
                    "gap": gap, "measured": measured, "kwh": kwh, "est": False})
     mk = [x for x in iv if x["measured"]]
@@ -17414,6 +17440,7 @@ def _trace_summary(smps: list, iv: list | None = None) -> dict:
     iv = iv if iv is not None else _trace_intervals(smps)
     mov = wait = park = gap = clim_on = clim_known = 0.0
     e_mov = e_wait = regen = e_secs = e_est = 0.0
+    s_mov = s_wait = 0.0      # seconds the energy above covers, moving / standing in gear
     stops, standing_since, moving_before = 0, None, False
     for a, b, x in zip(smps, smps[1:], iv):
         dt = x["dt"]
@@ -17424,8 +17451,11 @@ def _trace_summary(smps: list, iv: list | None = None) -> dict:
             regen -= x["kwh"]
         if x["moving"]:
             e_mov += x["kwh"]
+            s_mov += dt
         else:
             e_wait += x["kwh"]
+            if not x["parked"]:
+                s_wait += dt
         if x["measured"]:
             e_secs += dt
         elif x["est"]:
@@ -17476,8 +17506,10 @@ def _trace_summary(smps: list, iv: list | None = None) -> dict:
         "kwh_estimated": r(e_est, 3) if have_e else None,
         "power_cover_pct": r(100.0 * e_secs / span) if span > 0 else None,
         "whkm_moving": r(e_mov * 1000.0 / km) if km and km > 0.05 and have_e else None,
-        "avg_kw_moving": r(sum(pw_m) / len(pw_m), 2) if pw_m else None,
-        "avg_kw_waiting": r(sum(pw_w) / len(pw_w), 2) if pw_w else None,
+        # From the same energy as everything else here (calibrated to the
+        # trip), not the raw snapshots, so power, money and Wh/km agree.
+        "avg_kw_moving": r(e_mov * 3600.0 / s_mov, 2) if have_e and s_mov > 0 else (r(sum(pw_m) / len(pw_m), 2) if pw_m else None),
+        "avg_kw_waiting": r(e_wait * 3600.0 / s_wait, 2) if have_e and s_wait > 0 else (r(sum(pw_w) / len(pw_w), 2) if pw_w else None),
         "max_kw": r(max(float(x[2]) for x in smps if x[2] is not None), 1) if any(x[2] is not None for x in smps) else None,
         "climate_on_min": r(clim_on / 60.0) if clim_known > 0 else None,
         "climate_on_pct": r(100.0 * clim_on / clim_known) if clim_known > 0 else None,

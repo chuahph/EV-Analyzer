@@ -15094,19 +15094,22 @@ def test_trip_trace_keeps_the_live_samples_and_sums_a_trip():
                 s.flush()
                 start = sync_mod.now_local().replace(microsecond=0) - timedelta(seconds=690)
                 d = Drive(vehicle_id=car.id, start_time=start, end_time=start + timedelta(seconds=600),
-                          distance_km=4.0, duration_min=10.0, energy_used_kwh=0.8,
+                          distance_km=4.0, duration_min=10.0, energy_used_kwh=1.4,
                           start_location="A", end_location="B")
                 s.add(d)
                 s.commit()
                 ids = {"car": car.id, "drive": d.id}
             got = client.get(f"/api/trip-trace?drive_id={ids['drive']}").json()
-        assert got["trip"]["distance_km"] == 4.0 and got["trip"]["wh_per_km"] == 200.0
+        assert got["trip"]["distance_km"] == 4.0 and got["trip"]["wh_per_km"] == 350.0
         tr = got["trace"]
         assert tr and tr["points"] >= 100
         sm = tr["summary"]
         assert 7.0 <= sm["moving_min"] <= 8.5 and 1.5 <= sm["waiting_min"] <= 2.5
         assert sm["stops"] == 1
-        assert sm["avg_kw_moving"] == 10.0 and sm["avg_kw_waiting"] == 2.0
+        assert abs(sm["avg_kw_moving"] - 10.0) < 0.6 and abs(sm["avg_kw_waiting"] - 2.0) < 0.6
+        # Every sample carries the running energy total, and the drive's
+        # energy comes from it: within a few % of the trip's (no big scale).
+        assert len(routes._LIVE_MEM[vin]) and tr["calibration"] is None or abs(tr["calibration"] - 1) < 0.08
         assert sm["climate_on_pct"] == 100.0
         assert len(tr["series"]["speed"]) == len(tr["series"]["t"]) == tr["points"]
         st = {r["name"]: r for r in tr["stats"]}

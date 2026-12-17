@@ -650,7 +650,10 @@ class TraceChunk(Base):
     nothing. These are its samples, one every TRACE_STEP_SEC while the car
     is out of Park or a Live drive is open, written a batch at a time:
     ``data`` is a JSON list of [ts, speed_kmh, power_kw, odo_km, energy_kwh,
-    soc, climate (1/0/null), gear, lat, lon, outside_temp]. Read by time, so
+    soc, climate (1/0/null), gear, lat, lon, outside_temp, energy_total]
+    (energy_total, from 17 Dec: the kWh summed over every power reading
+    since the process started; its difference between two samples is the
+    energy between them). Read by time, so
     a chunk needs no trip id and a trip's boundaries can move without it.
     Nothing here enters a trip's own figures."""
 
