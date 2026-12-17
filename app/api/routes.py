@@ -17394,6 +17394,18 @@ def _trace_intervals(smps: list, trip_kwh: float | None = None) -> list[dict]:
     for x in iv:
         if x["kwh"] is None:
             x["kwh"] = 0.0
+    # Then the whole calibrated to the trip's own energy. Power read every
+    # 5 s misses part of city driving's swings (17 Dec, #3483: power for the
+    # whole drive, still 0.54 kWh against the trip's 0.62, which the battery's
+    # 0.9% agrees with), and the trip is the authority. Within reason only:
+    # far off, the samples are not this trip's and are left as they are.
+    total = sum(x["kwh"] for x in iv)
+    if iv and trip_kwh and trip_kwh > 0 and total > 0:
+        f = trip_kwh / total
+        if 0.5 <= f <= 2.0 and abs(f - 1.0) > 0.002:
+            for x in iv:
+                x["kwh"] *= f
+            iv[0]["cal"] = round(f, 3)
     return iv
 
 
@@ -17474,7 +17486,7 @@ def _trace_summary(smps: list, iv: list | None = None) -> dict:
     }
 
 
-def _trace_series(smps: list, iv: list | None = None) -> dict:
+def _trace_series(smps: list, iv: list | None = None, trip_km: float | None = None) -> dict:
     """The samples as chart series against minutes from the first, at most
     TRACE_SERIES_MAX points; Wh/km is the running figure (energy so far over
     distance so far), estimated steps included, so it ends on the trip's."""
@@ -17483,11 +17495,18 @@ def _trace_series(smps: list, iv: list | None = None) -> dict:
     iv = iv if iv is not None else _trace_intervals(smps)
     t0 = float(smps[0][0])
     odo0 = next((float(x[3]) for x in smps if x[3] is not None), None)
+    odo1 = next((float(x[3]) for x in reversed(smps) if x[3] is not None), None)
+    # Distance on the trip's own scale, so the line ends on the trip's Wh/km
+    # (the samples can start a little after the trip's first odometer).
+    kd = 1.0
+    if trip_km and odo0 is not None and odo1 is not None and odo1 - odo0 > 0.2:
+        k = trip_km / (odo1 - odo0)
+        kd = k if 0.8 <= k <= 1.25 else 1.0
     e_sum, run_wh = 0.0, []
     for i, x in enumerate(smps):
         if i:
             e_sum += iv[i - 1]["kwh"]
-        d = (float(x[3]) - odo0) if x[3] is not None and odo0 is not None else None
+        d = (float(x[3]) - odo0) * kd if x[3] is not None and odo0 is not None else None
         run_wh.append(round(e_sum * 1000.0 / d, 1) if d and d >= 0.5 else None)
     step = max(1, -(-len(smps) // TRACE_SERIES_MAX))
     idx = list(range(0, len(smps), step))
@@ -17638,9 +17657,11 @@ def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_sessio
         smps = _trace_samples(veh.vin, t0, t1, session)
         if len(smps) >= 3:
             iv = _trace_intervals(smps, kwh if kwh > 0 else None)
-            trace = {"points": len(smps), "summary": _trace_summary(smps, iv), "series": _trace_series(smps, iv),
+            trace = {"points": len(smps), "summary": _trace_summary(smps, iv),
+                     "series": _trace_series(smps, iv, dist if dist > 0 else None),
                      "bins": _trace_bins(smps, iv)}
             trace["stats"] = _trace_stats(smps, trace, trip)
+            trace["calibration"] = iv[0].get("cal") if iv else None
             # The money behind the split, at the trip's own price per kWh.
             sm, rate = trace["summary"], trip.get("rate_kwh")
             if rate and sm.get("kwh_power"):

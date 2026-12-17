@@ -15154,3 +15154,21 @@ def test_trip_trace_fills_the_power_it_never_received_up_to_the_trip():
     assert sum(bn["est_moving"]) > 0.3
     sm = routes._trace_summary(smps, iv)
     assert abs(sm["kwh_power"] - trip_kwh) < 1e-3 and sm["kwh_estimated"] > 0.3
+
+
+def test_trip_trace_is_calibrated_to_the_trip_when_the_samples_fall_short():
+    """17 Dec, #3483: power for the whole drive, but readings every 5 s came
+    to 0.54 kWh against the trip's 0.62 (the battery agreed with the trip),
+    and the line ended at 123 against the trip's 142. The whole is scaled to
+    the trip's energy and distance: the line ends on the trip's Wh/km."""
+    from app.api import routes
+
+    smps, odo = [], 100.0
+    for i in range(109):                       # 9 min, 4.3 km by the samples
+        odo += 0.04 if i else 0.0
+        smps.append([1000.0 + i * 5, 29.0, 3.6, round(odo, 3), None, 34.0, 1, "D", None, None, 31.0])
+    trip_kwh, trip_km = 0.62, 4.4
+    iv = routes._trace_intervals(smps, trip_kwh)
+    assert iv[0]["cal"] > 1.1 and abs(sum(x["kwh"] for x in iv) - trip_kwh) < 1e-6
+    se = routes._trace_series(smps, iv, trip_km)
+    assert abs(se["whkm"][-1] - trip_kwh * 1000 / trip_km) < 0.6
