@@ -15126,3 +15126,31 @@ def test_trip_trace_keeps_the_live_samples_and_sums_a_trip():
                 s.query(Drive).filter(Drive.id == ids["drive"]).delete()
                 s.query(Vehicle).filter(Vehicle.id == ids["car"]).delete()
             s.commit()
+
+
+def test_trip_trace_fills_the_power_it_never_received_up_to_the_trip():
+    """17 Dec, #3479: power for 60% of the drive and the running Wh/km ended
+    at 87 against the trip's 177. Steps with no power reading, and a stretch
+    with no signal, are estimated from the drive's own power and scaled so
+    the whole adds up to the trip's energy: the line ends on the trip's
+    Wh/km and the bins sum to its kWh, the estimate marked as such."""
+    from app.api import routes
+
+    smps, odo = [], 100.0
+    for i in range(121):                      # 10 min, 5 s apart, 36 km/h
+        t = 1000.0 + i * 5
+        odo += 0.05 if i else 0.0
+        kw = 5.0 if (i < 40 or i > 80) else None    # nothing for the middle third
+        smps.append([t, 36.0, kw, round(odo, 3), None, 50.0, 1, "D", None, None, 30.0])
+    del smps[100:104]                         # and 20 s with no signal at all
+    trip_kwh = 1.2                            # 6 km: 200 Wh/km
+    iv = routes._trace_intervals(smps, trip_kwh)
+    assert abs(sum(x["kwh"] for x in iv) - trip_kwh) < 1e-6
+    assert any(x["est"] for x in iv) and any(x["measured"] for x in iv)
+    se = routes._trace_series(smps, iv)
+    assert abs(se["whkm"][-1] - 200.0) < 1.0
+    bn = routes._trace_bins(smps, iv)
+    assert abs(sum(bn["moving"]) + sum(bn["waiting"]) + sum(bn["regen"]) - trip_kwh) < 1e-3
+    assert sum(bn["est_moving"]) > 0.3
+    sm = routes._trace_summary(smps, iv)
+    assert abs(sm["kwh_power"] - trip_kwh) < 1e-3 and sm["kwh_estimated"] > 0.3

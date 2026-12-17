@@ -1900,9 +1900,10 @@ async function tripDiveOpen(id) {
         <span><i class="ln" style="background:${DIVE_C.whkm}"></i>Wh/km so far</span>
         <span><i class="ln" style="background:${DIVE_C.soc}"></i>Battery</span>
         <span><i style="background:${DIVE_C.climate}"></i>Climate on</span>
+        ${sm.kwh_estimated > 0.0005 ? `<span><i class="est"></i>Striped: estimated (no power reading)</span>` : ""}
       </div>
       <div class="dive-chart mix"><canvas id="dive-mix"></canvas></div>
-      <p class="modal-hint">From ${fmt(tr.points)} readings the car streamed (one every few seconds)${sm.power_cover_pct != null ? `; power measured for ${fmt(Math.min(sm.power_cover_pct, 100))}% of the drive` : ""}${sm.gap_min > 0.5 ? `; ${fmt(sm.gap_min, 1)} min with no signal not counted` : ""}. The trip's own figures above come from the trip.</p>`;
+      <p class="modal-hint">From ${fmt(tr.points)} readings the car streamed (one every few seconds)${sm.power_cover_pct != null ? `; power measured for ${fmt(Math.min(sm.power_cover_pct, 100))}% of the drive` : ""}${sm.gap_min > 0.5 ? `; ${fmt(sm.gap_min, 1)} min with no signal` : ""}.${sm.kwh_estimated > 0.0005 ? ` Where the car sent no power reading, its energy (${fmt(sm.kwh_estimated * 1000)} Wh, striped) is estimated from this drive's own power moving and standing, so the bars and the Wh/km line add up to the trip's own energy.` : ""} The trip's own figures above come from the trip.</p>`;
   } else if (j.bands && j.bands.length) {
     html += `<h3 class="dive-h">Distance by speed <small>km</small></h3><div class="dive-chart"><canvas id="dive-bkm"></canvas></div>
       <h3 class="dive-h">Efficiency by speed <small>Wh/km</small></h3><div class="dive-chart"><canvas id="dive-bwh"></canvas></div>
@@ -1943,10 +1944,24 @@ async function tripDiveOpen(id) {
     const barW = Math.max(2, Math.floor(plotW / Math.max(1, (bn.t || []).length)) - 2);
     const barDs = (label, data, color, axis, unit) => ({ type: "bar", label, data, yAxisID: axis, backgroundColor: color,
       borderRadius: 3, borderSkipped: false, barThickness: barW, stack: axis, _unit: unit, order: 2 });
+    // The part of a bar the car sent no power for (estimated so the drive
+    // adds up to the trip's energy) is striped, the measured part solid.
+    const stripe = (color) => {
+      const c = document.createElement("canvas"); c.width = c.height = 8;
+      const g = c.getContext("2d");
+      g.fillStyle = alpha(color, 0.28); g.fillRect(0, 0, 8, 8);
+      g.strokeStyle = color; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(-2, 10); g.lineTo(10, -2); g.moveTo(-2, 2); g.lineTo(2, -2); g.moveTo(6, 10); g.lineTo(10, 6); g.stroke();
+      return g.createPattern(c, "repeat");
+    };
+    const less = (k, e) => (bn.t || []).map((x, i) => ({ x, y: ((bn[k][i] || 0) - ((bn[e] && bn[e][i]) || 0)) * 1000 }));
+    const hasEst = (bn.est_moving || []).some((x) => x > 0.0005) || (bn.est_waiting || []).some((x) => x > 0.0005);
     const datasets = [
       lineDs("Speed", pts("speed"), DIVE_C.speed, "ySpeed", "km/h", true),
-      barDs("Energy moving", bins("moving"), DIVE_C.moving, "yE", "Wh"),
-      barDs("Energy waiting", bins("waiting"), DIVE_C.waiting, "yE", "Wh"),
+      barDs("Energy moving", less("moving", "est_moving"), DIVE_C.moving, "yE", "Wh"),
+      ...(hasEst ? [Object.assign(barDs("Moving, estimated", bins("est_moving"), stripe(DIVE_C.moving), "yE", "Wh"), { _est: true })] : []),
+      barDs("Energy waiting", less("waiting", "est_waiting"), DIVE_C.waiting, "yE", "Wh"),
+      ...(hasEst ? [Object.assign(barDs("Waiting, estimated", bins("est_waiting"), stripe(DIVE_C.waiting), "yE", "Wh"), { _est: true })] : []),
       barDs("Regen", bins("regen"), DIVE_C.regen, "yE", "Wh"),
       lineDs("Wh/km so far", pts("whkm"), DIVE_C.whkm, "yW", "Wh/km"),
       lineDs("Battery", pts("soc"), DIVE_C.soc, "yS", "%"),

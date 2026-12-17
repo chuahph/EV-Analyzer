@@ -3892,3 +3892,4 @@ body.gl-dim #spot-auto { opacity: 1; filter: none; }
 .dive-table td:first-child, .dive-table th:first-child { text-align: left; }
 .dive-table td small { color: var(--muted); font-size: 10px; }
 .dive-table td em { display: block; font-style: normal; font-size: 10px; color: var(--muted); }
+.dive-legend i.est { background: repeating-linear-gradient(135deg, #3b82f6 0 2px, rgba(59, 130, 246, .28) 2px 5px); }
