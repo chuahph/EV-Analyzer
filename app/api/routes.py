@@ -17677,6 +17677,40 @@ def _trace_stats(smps: list, trace: dict, trip: dict) -> list[dict]:
     return rows
 
 
+USUAL_DAYS, USUAL_MIN, USUAL_KM = 180, 3, 0.25
+
+
+def _trip_usual(session: Session, d: Drive, costs: dict) -> dict | None:
+    """The middle (median) of the owner's other trips on this route: same
+    start and end, the way driven, a length within USUAL_KM of this one's,
+    in the USUAL_DAYS before it or after. None with fewer than USUAL_MIN."""
+    if not d.start_location or not d.end_location or not d.distance_km or not d.start_time:
+        return None
+    span = timedelta(days=USUAL_DAYS)
+    rows = session.execute(
+        select(Drive.id, Drive.distance_km, Drive.duration_min, Drive.energy_used_kwh)
+        .where(Drive.vehicle_id == d.vehicle_id, Drive.id != d.id,
+               Drive.start_location == d.start_location, Drive.end_location == d.end_location,
+               Drive.start_time >= d.start_time - span, Drive.start_time <= d.start_time + span,
+               Drive.distance_km >= d.distance_km * (1 - USUAL_KM),
+               Drive.distance_km <= d.distance_km * (1 + USUAL_KM))).all()
+    rows = [r for r in rows if (r.energy_used_kwh or 0) > 0 and has_valid_energy(
+        SimpleNamespace(energy_used_kwh=r.energy_used_kwh, distance_km=r.distance_km,
+                        wh_per_km=r.energy_used_kwh * 1000.0 / r.distance_km))]
+    if len(rows) < USUAL_MIN:
+        return None
+
+    def mid(vals: list, n: int) -> float | None:
+        vals = sorted(float(x) for x in vals if x is not None)
+        h = len(vals) // 2
+        return round(vals[h] if len(vals) % 2 else (vals[h - 1] + vals[h]) / 2.0, n) if len(vals) >= USUAL_MIN else None
+
+    return {"trips": len(rows), "wh_per_km": mid([r.energy_used_kwh * 1000.0 / r.distance_km for r in rows], 1),
+            "duration_min": mid([r.duration_min for r in rows if r.duration_min], 1),
+            "energy_kwh": mid([r.energy_used_kwh for r in rows], 3),
+            "cost": mid([(costs.get(r.id) or {}).get("cost") for r in rows], 2)}
+
+
 @router.get("/trip-trace")
 def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_session)):
     """One trip in depth: speed, power, running Wh/km, battery and climate
@@ -17702,9 +17736,10 @@ def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_sessio
     # What it cost: the same charge-layer price as the trip list (a manual
     # price on the trip wins), so the two never disagree.
     try:
-        entry = _trip_cost_map(session, d.vehicle_id).get(d.id) or {}
+        costs = _trip_cost_map(session, d.vehicle_id)
     except Exception:   # noqa: BLE001 - the charts still serve without it
-        entry = {}
+        costs = {}
+    entry = costs.get(d.id) or {}
     cost = entry.get("cost")
     if cost is not None:
         trip["cost"] = round(float(cost), 2)
@@ -17748,7 +17783,7 @@ def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_sessio
             bands.append({"band": f"{lo}–{lo + 10}" if lo < 160 else "160+", "km": round(km_b, 2),
                           "min": round(min_b, 1), "kwh": round(kwh_b, 3),
                           "whkm": round(kwh_b * 1000.0 / km_b, 1) if km_b >= 0.05 else None})
-    return {"trip": trip, "trace": trace, "bands": bands}
+    return {"trip": trip, "usual": _trip_usual(session, d, costs), "trace": trace, "bands": bands}
 
 
 @router.post("/telemetry/live")

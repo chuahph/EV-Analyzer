@@ -15245,3 +15245,34 @@ def test_trip_trace_recorder_keeps_regen_holes_and_restarts():
     finally:
         R._LIVE_MEM.pop(vin, None)
         R._TRACE_PENDING.pop(vin, None)
+
+
+def test_trip_usual_is_the_middle_of_the_same_route_driven_the_same_way(session):
+    from datetime import datetime, timedelta
+
+    from app.api import routes as R
+    from app.models import Drive, Vehicle
+
+    car = Vehicle(name="U", vin="VUSUAL0000000001")
+    session.add(car)
+    session.flush()
+    t = datetime(2026, 6, 1, 8, 0)
+
+    def add(day, kwh, a="Home", b="Office", km=10.0, minutes=20.0):
+        d = Drive(vehicle_id=car.id, start_time=t + timedelta(days=day), end_time=t + timedelta(days=day, minutes=minutes),
+                  distance_km=km, duration_min=minutes, energy_used_kwh=kwh, start_location=a, end_location=b)
+        session.add(d)
+        session.flush()
+        return d
+    this = add(0, 2.0)
+    add(1, 1.4, minutes=18.0), add(2, 1.5)
+    assert R._trip_usual(session, this, {}) is None            # two others: too few to call usual
+    last = add(3, 1.6, minutes=30.0)
+    add(4, 9.0, a="Office", b="Home")                          # the other way
+    add(5, 3.0, km=16.0)                                       # a detour, 60% longer
+    add(300, 3.0)                                              # long after
+    add(6, 0.0)                                                # no energy recorded
+    got = R._trip_usual(session, this, {last.id: {"cost": 1.0}})
+    assert got == {"trips": 3, "wh_per_km": 150.0, "duration_min": 20.0, "energy_kwh": 1.5, "cost": None}
+    nameless = add(7, 1.5, a="", b="")
+    assert R._trip_usual(session, nameless, {}) is None

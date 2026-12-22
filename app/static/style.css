@@ -3893,3 +3893,12 @@ body.gl-dim #spot-auto { opacity: 1; filter: none; }
 .dive-table td small { color: var(--muted); font-size: 10px; }
 .dive-table td em { display: block; font-style: normal; font-size: 10px; color: var(--muted); }
 .dive-legend i.est { background: repeating-linear-gradient(135deg, #3b82f6 0 2px, rgba(59, 130, 246, .28) 2px 5px); }
+.dive-tile em i { font-style: normal; font-weight: 600; }
+.dive-tile em i.good { color: var(--green); }
+.dive-tile em i.bad { color: var(--amber); }
+.dive-fold { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 4px; }
+.dive-fold summary { cursor: pointer; padding: 10px 0; font-size: 13px; display: flex; align-items: center; gap: 8px; list-style: none; }
+.dive-fold summary::-webkit-details-marker { display: none; }
+.dive-fold summary::before { content: "▸"; color: var(--muted); }
+.dive-fold[open] summary::before { content: "▾"; }
+.dive-fold summary span { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; }
