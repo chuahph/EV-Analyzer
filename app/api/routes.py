@@ -17633,6 +17633,57 @@ def _trace_bins(smps: list, iv: list | None = None) -> dict:
             "climate": [round(c / k, 2) if k > 0 else None for c, k in zip(clim, known)]}
 
 
+def _trace_rows(smps: list, iv: list, trip_km: float | None = None, rate: float | None = None) -> dict:
+    """The drive as a table: km, speed, Wh, Wh/km, kW and money for each
+    stretch of 5 minutes (1 on a drive of up to 20, 10 or more past 5 h), so
+    long drives read against each other whatever width their bars have. Adds
+    up to the trip: the energy is calibrated and the km on the trip's scale.
+    A last stretch under a fifth of the width joins the one before."""
+    span = float(smps[-1][0]) - float(smps[0][0]) if len(smps) > 1 else 0.0
+    if span <= 0:
+        return {}
+    mins = span / 60.0
+    width = 1 if mins <= 20 else 5 if mins <= 300 else 10 if mins <= 600 else 30
+    bw = width * 60.0
+    n = max(1, int(span // bw) + (1 if span % bw >= bw / 5.0 else 0))
+    # Odometer carried over samples without one.
+    odo, last = [], next((float(x[3]) for x in smps if x[3] is not None), None)
+    for x in smps:
+        last = float(x[3]) if x[3] is not None else last
+        odo.append(last)
+    seen = (odo[-1] - odo[0]) if last is not None else 0.0
+    k = trip_km / seen if trip_km and seen > 0.2 else 1.0
+    k = k if 0.8 <= k <= 1.25 else 1.0
+    km, wh, est, top = [0.0] * n, [0.0] * n, [0.0] * n, [0.0] * n
+    t0 = float(smps[0][0])
+    for j, x in enumerate(iv):
+        dt = x["dt"]
+        if dt <= 0:
+            continue
+        ta = float(smps[j][0]) - t0
+        step = max(odo[j + 1] - odo[j], 0.0) * k if last is not None else 0.0
+        for i in range(min(int(ta // bw), n - 1), min(int((ta + dt) // bw), n - 1) + 1):
+            hi = ta + dt if i == n - 1 else min(ta + dt, (i + 1) * bw)
+            share = max(hi - max(ta, i * bw), 0.0) / dt
+            km[i] += step * share
+            wh[i] += x["kwh"] * 1000.0 * share
+            est[i] += x["kwh"] * 1000.0 * share if x["est"] else 0.0
+        i = min(int(ta // bw), n - 1)
+        top[i] = max(top[i], float(smps[j][1] or 0.0))
+    rows = []
+    for i in range(n):
+        a, b = i * width, mins if i == n - 1 else float((i + 1) * width)
+        hrs = (b - a) / 60.0
+        rows.append({"from": a, "to": round(b, 1), "km": round(km[i], 2), "kmh": round(km[i] / hrs, 1),
+                     "top": round(top[i]), "wh": round(wh[i]), "kw": round(wh[i] / 1000.0 / hrs, 1),
+                     # Under 3 km/h it is a wait: 0.1 km in 5 min read 1,402.
+                     "whkm": round(wh[i] / km[i]) if km[i] >= 3.0 * hrs and km[i] > 0.02 else None,
+                     "cost": round(wh[i] / 1000.0 * rate, 3) if rate else None,
+                     "est": bool(wh[i] > 0 and est[i] / wh[i] >= 0.2)})
+    return {"width_min": width, "rows": rows, "km": round(sum(km), 2), "wh": round(sum(wh)),
+            "min": round(mins, 1), "cost": round(sum(wh) / 1000.0 * rate, 2) if rate else None}
+
+
 def _trace_stats(smps: list, trace: dict, trip: dict) -> list[dict]:
     """Minimum, average and maximum of each measure over the drive, for the
     deep dive's table. Averages that the trip itself states (speed, Wh/km)
@@ -17756,6 +17807,7 @@ def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_sessio
                      "series": _trace_series(smps, iv, dist if dist > 0 else None),
                      "bins": _trace_bins(smps, iv)}
             trace["stats"] = _trace_stats(smps, trace, trip)
+            trace["table"] = _trace_rows(smps, iv, dist if dist > 0 else None, trip.get("rate_kwh"))
             trace["calibration"] = iv[0].get("cal") if iv else None
             trace["uncalibrated"] = bool(iv and iv[0].get("off"))
             # The money behind the split, at the trip's own price per kWh.

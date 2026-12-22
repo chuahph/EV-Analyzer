@@ -15276,3 +15276,28 @@ def test_trip_usual_is_the_middle_of_the_same_route_driven_the_same_way(session)
     assert got == {"trips": 3, "wh_per_km": 150.0, "duration_min": 20.0, "energy_kwh": 1.5, "cost": None}
     nameless = add(7, 1.5, a="", b="")
     assert R._trip_usual(session, nameless, {}) is None
+
+
+def test_trip_table_every_five_minutes_adds_up_to_the_trip():
+    from app.api import routes as R
+
+    # 41 min: 90 km/h, with 5 min standing at 15-20 and no signal at 27-34.
+    s, odo = [], 500.0
+    for i in range(41 * 12 + 1):
+        m = i / 12
+        still = 15 <= m < 20
+        odo += 0.0 if still or not i else 0.125
+        if not 27 < m < 34:
+            s.append(_trace_smp(i * 5.0, 0 if still else 90, 2.0 if still else 14.4, round(odo, 3)))
+    km = s[-1][3] - s[0][3]
+    kwh = (36 * 14.4 + 5 * 2.0) / 60
+    iv = R._trace_intervals(s, kwh)
+    tb = R._trace_rows(s, iv, km, 0.8)
+    assert tb["width_min"] == 5 and len(tb["rows"]) == 9       # the last 1 min is a fifth: its own row
+    assert abs(sum(r["km"] for r in tb["rows"]) - km) < 0.05 and abs(tb["wh"] - kwh * 1000) < 2
+    assert abs(sum(r["cost"] for r in tb["rows"]) - kwh * 0.8) < 0.01
+    a, still, gap = tb["rows"][0], tb["rows"][3], tb["rows"][5]
+    assert abs(a["wh"] - 1200) < 25 and abs(a["whkm"] - 160) < 4 and abs(a["kmh"] - 90) < 1 and not a["est"]
+    assert still["whkm"] is None and still["kw"] < 2.3 and still["km"] < 0.2
+    assert gap["est"] and abs(gap["kmh"] - 90) < 2
+    assert R._trace_rows(s[:200], iv[:199])["width_min"] == 1  # 17 min

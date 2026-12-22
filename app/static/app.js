@@ -1819,6 +1819,27 @@ document.addEventListener("click", (e) => {
   e.stopPropagation();
   tripDiveOpen(+b.dataset.tripDive);
 });
+// The drive stretch by stretch: a table that adds up to the trip, with the
+// hungriest and the easiest stretch named above it.
+function diveRows(tb, cur, fold) {
+  const R = (tb && tb.rows) || [];
+  if (!R.length) return "";
+  const n = (x, d = 0) => (x == null ? "–" : fmt(x, d, d > 0));
+  const at = (r) => `${fmt(r.from)}–${fmt(r.to)}`;
+  const money = tb.cost != null;
+  const far = R.filter((r) => r.whkm != null && r.km >= tb.width_min / 6);   // 10 km/h or more
+  const by = far.slice().sort((a, b) => a.whkm - b.whkm), lo = by[0], hi = by[by.length - 1];
+  const say = (r) => `<b>${at(r)} min</b>, ${fmt(r.whkm)} Wh/km at ${fmt(r.kmh)} km/h`;
+  const line = (r) => `<tr${r === hi && far.length > 2 ? ' class="hi"' : r === lo && far.length > 2 ? ' class="lo"' : ""}><td>${at(r)}</td><td>${n(r.km, 1)}</td><td>${n(r.kmh)}</td>
+    <td>${r.est ? "~" : ""}${n(r.wh)}</td><td>${n(r.whkm)}</td><td>${n(r.kw, 1)}</td>${money ? `<td>${n(r.cost, 2)}</td>` : ""}</tr>`;
+  const h1 = tb.min / 60;
+  return fold("rows", `Every ${fmt(tb.width_min)} min`, `${fmt(R.length)} rows · km, Wh, Wh/km${money ? ", " + h(cur) : ""}`, `
+    ${far.length > 2 ? `<p class="modal-hint">Most per km: ${say(hi)}.<br>Least per km: ${say(lo)}.</p>` : ""}
+    <div class="dive-table-wrap"><table class="dive-table dive-rows"><thead><tr><th>Min</th><th>km</th><th>km/h</th><th>Wh</th><th>Wh/km</th><th>kW</th>${money ? `<th>${h(cur)}</th>` : ""}</tr></thead>
+    <tbody>${R.map(line).join("")}</tbody>
+    <tfoot><tr><td>Total</td><td>${n(tb.km, 1)}</td><td>${n(tb.km / h1)}</td><td>${n(tb.wh)}</td><td>${n(tb.km >= 0.1 ? tb.wh / tb.km : null)}</td><td>${n(tb.wh / 1000 / h1, 1)}</td>${money ? `<td>${n(tb.cost, 2)}</td>` : ""}</tr></tfoot></table></div>
+    <p class="modal-hint">km/h and kW are averages over the stretch. Wh is after regen, so a downhill or braking stretch can be below 0.${R.some((r) => r.est) ? " ~ partly estimated: the car sent no power reading for some of it." : ""}</p>`);
+}
 let diveAsk = 0;
 async function tripDiveOpen(id) {
   const body = document.getElementById("trip-dive-body");
@@ -1895,6 +1916,7 @@ async function tripDiveOpen(id) {
       </div>
       <div class="dive-chart mix"><canvas id="dive-mix"></canvas></div>
       <p class="modal-hint">From ${fmt(tr.points)} readings the car streamed (one every few seconds)${sm.power_cover_pct != null ? `; power measured for ${fmt(Math.min(sm.power_cover_pct, 100))}% of the drive` : ""}${sm.gap_min > 0.5 ? `; ${fmt(sm.gap_min, 1)} min with no signal` : ""}.${sm.kwh_estimated > 0.0005 ? ` Where the car sent no power reading, its energy (${fmt(sm.kwh_estimated * 1000)} Wh, striped) is estimated from this drive's own power moving and standing.` : ""}${tr.calibration && Math.abs(tr.calibration - 1) >= 0.03 ? ` The readings, taken every few seconds, came to ${fmt(100 / tr.calibration)}% of the trip's own energy (power swings between them), so the chart is scaled to the trip's: the Wh/km line ends on the trip's figure.` : ""}${tr.uncalibrated ? " The readings came to less than half or more than double the trip's energy, so the chart is left as read and does not add up to the trip." : ""} The trip's own figures above come from the trip.</p>
+      ${diveRows(tr.table, cur, fold)}
       ${moneyFold}
       ${fold("moving", "Moving and waiting", `${fmt(sm.moving_min)} min moving · ${fmt(sm.waiting_min)} waiting · ${fmt(sm.stops)} stop${sm.stops === 1 ? "" : "s"}`, `
       <div class="dive-split">${seg("moving", sm.moving_min, "Moving")}${seg("waiting", sm.waiting_min, "Waiting in gear")}${seg("parked", sm.parked_min, "In P")}</div>

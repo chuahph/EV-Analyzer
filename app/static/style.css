@@ -3902,3 +3902,7 @@ body.gl-dim #spot-auto { opacity: 1; filter: none; }
 .dive-fold summary::before { content: "▸"; color: var(--muted); }
 .dive-fold[open] summary::before { content: "▾"; }
 .dive-fold summary span { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; }
+.dive-rows th, .dive-rows td { padding: 5px 4px; font-size: 11.5px; white-space: nowrap; }
+.dive-rows tfoot td { font-weight: 700; border-top: 2px solid var(--border-lift); border-bottom: 0; }
+.dive-rows tr.hi td { background: rgba(245, 158, 11, .12); }
+.dive-rows tr.lo td { background: rgba(34, 197, 94, .12); }
