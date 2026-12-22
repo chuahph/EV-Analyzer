@@ -15175,3 +15175,73 @@ def test_trip_trace_is_calibrated_to_the_trip_when_the_samples_fall_short():
     assert iv[0]["cal"] > 1.1 and abs(sum(x["kwh"] for x in iv) - trip_kwh) < 1e-6
     se = routes._trace_series(smps, iv, trip_km)
     assert abs(se["whkm"][-1] - trip_kwh * 1000 / trip_km) < 0.6
+
+
+def _trace_smp(t, v, kw, odo, gear="D", tot=None, reg=None):
+    return [t, v, kw, odo, None, 50.0, 1, gear, None, None, 30.0, tot, reg]
+
+
+def test_trip_trace_faults_found_reading_it_through():
+    """22 Dec: each of these read wrong, on drives anyone makes."""
+    from app.api import routes as R
+    S = _trace_smp
+
+    # One missing reading took a whole drive's shortfall: 86 kW for 10 s.
+    s = [S(i * 5.0, 40, 10.0 if i != 50 else None, 100 + i * .05) for i in range(101)]
+    iv = R._trace_intervals(s, 1.6)
+    assert max(x["kwh"] * 3600 / x["dt"] for x in iv) < 25 and abs(sum(x["kwh"] for x in iv) - 1.6) < 1e-6
+
+    # Energy in P was divided by the time in gear only: 2 kW read as 7.6.
+    s = [S(i * 5.0, 0, 2.0, 100, "P") for i in range(12)] + [S(60 + i * 5.0, 40, 10.0, 100 + i * .05) for i in range(60)] \
+        + [S(360 + i * 5.0, 0, 2.0, 103) for i in range(6)]
+    assert abs(R._trace_summary(s)["avg_kw_waiting"] - 2.0) < 0.4
+
+    # Km from a no-signal stretch, its time left out: 36 km/h read as 55.
+    s = [S(i * 5.0, 36, 10.0, 100 + i * .05) for i in range(121)]
+    del s[40:80]
+    assert R._trace_summary(s)["avg_moving_kmh"] == 36.0
+
+    # Readings that come to under half the trip are left alone, and say so.
+    iv = R._trace_intervals([S(i * 5.0, 36, 1.0, 100 + i * .05) for i in range(100)], 5.0)
+    assert iv[0].get("off") and "cal" not in iv[0]
+
+
+def test_trip_trace_recorder_keeps_regen_holes_and_restarts():
+    import time as _t
+    from datetime import datetime, timezone
+
+    from app.api import routes as R
+
+    now, vin = _t.time(), "VTRACEREC0000001"
+    at = lambda s: datetime.fromtimestamp(now + s, timezone.utc).isoformat()   # noqa: E731
+
+    def drive(readings, start=-300):
+        R._live_mem_fold(vin, at(start), {"Gear": "ShiftStateD", "VehicleSpeed": 20.0, "Odometer": 10.0})
+        for sec, kw in readings:
+            f = {"VehicleSpeed": 20.0 + sec % 3}
+            if kw is not None:
+                f.update({"PackVoltage": 400.0, "PackCurrent": kw * 2.5})
+            R._live_mem_fold(vin, at(start + 1 + sec), f)
+        return R._TRACE_PENDING[vin]
+    try:
+        # Braking and driving inside one 5 s step netted off: no regen at all.
+        R._LIVE_MEM[vin] = {"_sign": 1}
+        sm = R._trace_summary(drive([(i, 30.0 if (i // 2) % 2 == 0 else -10.0) for i in range(240)]))
+        assert 0.18 < sm["kwh_regen"] < 0.23 and abs(sm["kwh_power"] - 0.66) < 0.03
+        bn = R._trace_bins(R._TRACE_PENDING[vin])
+        assert abs(sum(bn["moving"]) + sum(bn["waiting"]) + sum(bn["regen"]) - sm["kwh_power"]) < 2e-3
+        # Power every 12 s: the holes went uncounted yet read as measured.
+        R._TRACE_PENDING.pop(vin)
+        R._LIVE_MEM[vin] = {"_sign": 1}
+        sm = R._trace_summary(drive([(i, 10.0 + (i % 24) / 100 if i % 12 == 0 else None) for i in range(240)]))
+        assert abs(sm["kwh_power"] - 0.66) < 0.03
+        # A restart mid-drive starts the totals again: no false regen.
+        R._TRACE_PENDING.pop(vin)
+        R._LIVE_MEM[vin] = {"_sign": 1}
+        drive([(i, 10.0) if i % 2 else (i, 10.2) for i in range(100)])
+        R._LIVE_MEM[vin] = {"_sign": 1}
+        sm = R._trace_summary(drive([(i, 10.0) if i % 2 else (i, 10.2) for i in range(90)], start=-195))
+        assert sm["kwh_regen"] == 0.0 and sm["kwh_power"] > 0.5
+    finally:
+        R._LIVE_MEM.pop(vin, None)
+        R._TRACE_PENDING.pop(vin, None)

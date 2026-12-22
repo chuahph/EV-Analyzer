@@ -1819,9 +1819,11 @@ document.addEventListener("click", (e) => {
   e.stopPropagation();
   tripDiveOpen(+b.dataset.tripDive);
 });
+let diveAsk = 0;
 async function tripDiveOpen(id) {
   const body = document.getElementById("trip-dive-body");
   if (!body) return;
+  const ask = ++diveAsk;   // a slower answer for a trip opened before this one is dropped
   ["dive-mix", "dive-bkm", "dive-bwh"].forEach(destroy);
   body.innerHTML = '<p class="modal-sub">Loading…</p>';
   openModal("trip-dive-modal");
@@ -1830,7 +1832,9 @@ async function tripDiveOpen(id) {
     const r = await fetch(`/api/trip-trace?drive_id=${id}`, { credentials: "same-origin" });
     if (!r.ok) throw new Error(r.status);
     j = await r.json();
+    if (ask !== diveAsk) return;
   } catch (err) {
+    if (ask !== diveAsk) return;
     body.innerHTML = `<p class="modal-sub">Could not load this trip (${h(String(err.message || err))}).</p>`;
     return;
   }
@@ -1849,7 +1853,7 @@ async function tripDiveOpen(id) {
       ${tile("Efficiency", v(t.wh_per_km, 1), "Wh/km", "all energy ÷ km, waits and climate included")}
       ${tile("Avg speed", v(t.avg_kmh), "km/h", "km ÷ the whole trip's time, waits included")}
       ${tile("Top speed", v(t.max_kmh), "km/h")}
-      ${tile("Battery used", v(socUsed, 1), "%", t.soc_start != null ? `${fmt(t.soc_start)}% → ${fmt(t.soc_end)}%` : "")}
+      ${tile("Battery used", v(socUsed, 1), "%", t.soc_start != null ? `${fmt(t.soc_start, 1)}% → ${fmt(t.soc_end, 1)}%` : "")}
       ${tile("Outside", v(t.out_temp), "°C")}
     </div>`;
   const cur = t.currency || "RM";
@@ -1903,7 +1907,7 @@ async function tripDiveOpen(id) {
         ${sm.kwh_estimated > 0.0005 ? `<span><i class="est"></i>Striped: estimated (no power reading)</span>` : ""}
       </div>
       <div class="dive-chart mix"><canvas id="dive-mix"></canvas></div>
-      <p class="modal-hint">From ${fmt(tr.points)} readings the car streamed (one every few seconds)${sm.power_cover_pct != null ? `; power measured for ${fmt(Math.min(sm.power_cover_pct, 100))}% of the drive` : ""}${sm.gap_min > 0.5 ? `; ${fmt(sm.gap_min, 1)} min with no signal` : ""}.${sm.kwh_estimated > 0.0005 ? ` Where the car sent no power reading, its energy (${fmt(sm.kwh_estimated * 1000)} Wh, striped) is estimated from this drive's own power moving and standing, so the bars and the Wh/km line add up to the trip's own energy.` : ""}${tr.calibration && Math.abs(tr.calibration - 1) >= 0.03 ? ` The readings, taken every few seconds, came to ${fmt(100 / tr.calibration)}% of the trip's own energy (power swings between them), so the chart is scaled to the trip's: the Wh/km line ends on the trip's figure.` : ""} The trip's own figures above come from the trip.</p>`;
+      <p class="modal-hint">From ${fmt(tr.points)} readings the car streamed (one every few seconds)${sm.power_cover_pct != null ? `; power measured for ${fmt(Math.min(sm.power_cover_pct, 100))}% of the drive` : ""}${sm.gap_min > 0.5 ? `; ${fmt(sm.gap_min, 1)} min with no signal` : ""}.${sm.kwh_estimated > 0.0005 ? ` Where the car sent no power reading, its energy (${fmt(sm.kwh_estimated * 1000)} Wh, striped) is estimated from this drive's own power moving and standing.` : ""}${tr.calibration && Math.abs(tr.calibration - 1) >= 0.03 ? ` The readings, taken every few seconds, came to ${fmt(100 / tr.calibration)}% of the trip's own energy (power swings between them), so the chart is scaled to the trip's: the Wh/km line ends on the trip's figure.` : ""}${tr.uncalibrated ? " The readings came to less than half or more than double the trip's energy, so the chart is left as read and does not add up to the trip." : ""} The trip's own figures above come from the trip.</p>`;
   } else if (j.bands && j.bands.length) {
     html += `<h3 class="dive-h">Distance by speed <small>km</small></h3><div class="dive-chart"><canvas id="dive-bkm"></canvas></div>
       <h3 class="dive-h">Efficiency by speed <small>Wh/km</small></h3><div class="dive-chart"><canvas id="dive-bwh"></canvas></div>
@@ -1933,7 +1937,8 @@ async function tripDiveOpen(id) {
     // One chart, one time axis, a row per measure (each row its own scale,
     // never two scales over one row): speed, energy per bin (moving and
     // waiting stacked up, regen down), running Wh/km, battery, climate.
-    const sr = tr.series, bn = tr.bins || {}, end = sr.t[sr.t.length - 1];
+    const sr = tr.series, bn = tr.bins || {}, last = sr.t[sr.t.length - 1],
+      end = Math.max(last, (bn.t || []).length * (bn.width_min || 1));   // the last bar whole
     const pts = (k) => sr.t.map((x, i) => ({ x, y: sr[k][i] })).filter((p) => p.y != null);
     const bins = (k, f = 1000) => (bn.t || []).map((x, i) => ({ x, y: bn[k][i] == null ? null : bn[k][i] * f }));
     const lineDs = (label, data, color, axis, unit, fill) => ({ type: "line", label, data, yAxisID: axis, borderColor: color,
@@ -1943,7 +1948,9 @@ async function tripDiveOpen(id) {
     const plotW = Math.max(120, (document.getElementById("dive-mix").parentElement.clientWidth || 320) - 70);
     const barW = Math.max(2, Math.floor(plotW / Math.max(1, (bn.t || []).length)) - 2);
     const barDs = (label, data, color, axis, unit) => ({ type: "bar", label, data, yAxisID: axis, backgroundColor: color,
-      borderRadius: 3, borderSkipped: false, barThickness: barW, stack: axis, _unit: unit, order: 2 });
+      // grouped false: else the energy and climate stacks stand side by side,
+      // each half a bar off its own minute.
+      grouped: false, borderRadius: 3, borderSkipped: false, barThickness: barW, stack: axis, _unit: unit, order: 2 });
     // The part of a bar the car sent no power for (estimated so the drive
     // adds up to the trip's energy) is striped, the measured part solid.
     const stripe = (color) => {
@@ -2065,7 +2072,7 @@ async function tripDiveOpen(id) {
         label: (c) => (c.parsed.y == null ? null : ` ${c.dataset.label}: ${fmt(c.parsed.y, c.dataset._unit === "Wh/km" || c.dataset._unit === "km/h" ? 0 : c.dataset._unit === "%" ? 1 : 0)} ${c.dataset._unit}`),
       } } },
       scales: {
-        x: { type: "linear", min: 0, max: end, stacked: true, grid: { display: false }, ticks: { maxTicksLimit: 7, callback: (x) => `${fmt(x)}m` } },
+        x: { type: "linear", min: 0, max: end, stacked: true, grid: { display: false }, ticks: { maxTicksLimit: 7, precision: 0, includeBounds: false, callback: (x) => `${fmt(x)}m` } },
         // Listed bottom row first.
         yC: row("Climate on, % of each bar's time", 1.3, { min: 0, max: 145, grace: 0, ticks: { stepSize: 100, font: { size: 10 } } }),
         yS: row("Battery %", 2),
