@@ -17300,9 +17300,12 @@ def _trace_note(vin: str, car: dict, stamp: float, snap: dict) -> None:
         if car.get("_go") is None and shift == "P" and speed <= 0.0:
             return
         last_t, last_g = car.get("_tr_t") or 0.0, car.get("_tr_g")
-        if stamp - last_t < TRACE_STEP_SEC and shift == last_g:
+        # And the moment it sets off or comes to rest: a 5 s step begun
+        # standing held the pull-away too, and power waiting read 39% high.
+        rolling = speed > 0.5
+        if stamp - last_t < TRACE_STEP_SEC and shift == last_g and rolling == car.get("_tr_m"):
             return
-        car["_tr_t"], car["_tr_g"] = stamp, shift
+        car["_tr_t"], car["_tr_g"], car["_tr_m"] = stamp, shift, rolling
         # The totals start again with the process: its first sample carries
         # none, so no step is ever measured across a restart.
         total = bool(car.get("_tr_on") and car.get("_tr_p") and stamp - car["_tr_p"][0] <= TRACE_GAP_SEC)
@@ -17408,7 +17411,10 @@ def _trace_intervals(smps: list, trip_kwh: float | None = None) -> list[dict]:
         v = float(a[1] or 0.0)
         gap = dt > TRACE_GAP_SEC
         moved = a[3] is not None and b[3] is not None and float(b[3]) - float(a[3]) > 0.005
+        # A step to or from the trip's own ends (_trace_ends) has no speed.
+        gap = gap or (dt > 0 and "end" in (a[7], b[7]))
         moving = moved if gap else v > 0.5
+        pure = not gap and (float(b[1] or 0.0) > 0.5) == moving      # the same at both ends
         # The running total of every power reading where both samples carry
         # it (from 17 Dec); else the two samples' power, averaged.
         # A step no car could make (over TRACE_KW_MAX) is two totals that do
@@ -17423,13 +17429,20 @@ def _trace_intervals(smps: list, trip_kwh: float | None = None) -> list[dict]:
             measured = dt > 0 and not gap and a[2] is not None and b[2] is not None
             kwh = (float(a[2]) + float(b[2])) / 2.0 * dt / 3600.0 if measured else None
         iv.append({"t": float(a[0]), "dt": max(dt, 0.0), "moving": moving, "parked": a[7] == "P" and not moving,
-                   "gap": gap, "measured": measured, "kwh": kwh, "est": False,
+                   "gap": gap, "pure": pure, "measured": measured, "kwh": kwh, "est": False,
                    "regen": max(regen or 0.0, -(kwh or 0.0), 0.0)})
+    # A car standing still puts nothing back: energy below zero there is the
+    # end of the braking before it, read a moment late.
+    for p, x in zip(iv, iv[1:]):
+        if x["measured"] and not x["moving"] and x["kwh"] < 0 and p["measured"] and p["moving"]:
+            p["kwh"] += x["kwh"]
+            p["regen"] += x["regen"]
+            x["kwh"] = x["regen"] = 0.0
     mk = [x for x in iv if x["measured"]]
     mov_s = sum(x["dt"] for x in mk if x["moving"])
-    wait_s = sum(x["dt"] for x in mk if not x["moving"])
+    wait_s = sum(x["dt"] for x in mk if not x["moving"] and x["pure"])
     kw_mov = (sum(x["kwh"] for x in mk if x["moving"]) * 3600.0 / mov_s) if mov_s > 60 else 10.0
-    kw_wait = (sum(x["kwh"] for x in mk if not x["moving"]) * 3600.0 / wait_s) if wait_s > 30 else 1.5
+    kw_wait = (sum(x["kwh"] for x in mk if not x["moving"] and x["pure"]) * 3600.0 / wait_s) if wait_s > 30 else 1.5
     kw_mov, kw_wait = max(kw_mov, 1.0), max(kw_wait, 0.3)
     todo = [x for x in iv if not x["measured"] and x["dt"] > 0]
     raw = [x["dt"] * (kw_mov if x["moving"] else kw_wait) / 3600.0 for x in todo]
@@ -17452,14 +17465,36 @@ def _trace_intervals(smps: list, trip_kwh: float | None = None) -> list[dict]:
     total = sum(x["kwh"] for x in iv)
     if iv and trip_kwh and trip_kwh > 0 and total > 0:
         f = trip_kwh / total
-        if 0.5 <= f <= 2.0 and abs(f - 1.0) > 0.002:
+        if 0.5 <= f <= 2.0:
             for x in iv:
                 x["kwh"] *= f
                 x["regen"] *= f
-            iv[0]["cal"] = round(f, 3)
+            if abs(f - 1.0) > 0.002:
+                iv[0]["cal"] = round(f, 3)
         elif not 0.5 <= f <= 2.0:
             iv[0]["off"] = True
     return iv
+
+
+def _trace_ends(smps: list, d: Drive, t0: float, t1: float) -> tuple[list, float]:
+    """The samples with the trip's own start and end put on where the stream
+    missed them (no signal leaving or arriving), and the km so added. Those
+    stretches are then estimated like any other gap; without them the table
+    and the Wh/km line stopped short of the trip."""
+    out, added = list(smps), 0.0
+    def end(t: float, odo: float) -> list:
+        return [round(t, 1), 0.0, None, round(odo, 3)] + [None] * 3 + ["end"] + [None] * 5
+    seen = [float(x[3]) for x in smps if x[3] is not None]
+    if not seen:
+        return out, added
+    a, b = d.start_odo_km, d.end_odo_km
+    if a and 0.1 < seen[0] - a <= (d.distance_km or 0.0) and float(smps[0][0]) - t0 > 1.0:
+        out.insert(0, end(t0, a))
+        added += seen[0] - a
+    if b and 0.1 < b - seen[-1] <= (d.distance_km or 0.0) and t1 - float(smps[-1][0]) > 1.0:
+        out.append(end(t1, b))
+        added += b - seen[-1]
+    return out, round(added, 2)
 
 
 def _trace_summary(smps: list, iv: list | None = None, trip_km: float | None = None) -> dict:
@@ -17468,6 +17503,7 @@ def _trace_summary(smps: list, iv: list | None = None, trip_km: float | None = N
     mov = wait = park = gap = clim_on = clim_known = 0.0
     e_mov = e_wait = regen = e_secs = e_est = 0.0
     s_mov = s_wait = 0.0      # seconds the energy above covers, moving / standing (in P too)
+    e_still = s_still = 0.0   # standing from end to end of a step: no pull-away in it
     km_seen = 0.0             # km of the steps whose moving time is counted
     stops, standing_since, moving_before = 0, None, False
     for a, b, x in zip(smps, smps[1:], iv):
@@ -17482,6 +17518,9 @@ def _trace_summary(smps: list, iv: list | None = None, trip_km: float | None = N
         else:
             e_wait += x["kwh"]
             s_wait += dt
+            if x["pure"]:
+                e_still += x["kwh"]
+                s_still += dt
         if x["measured"]:
             e_secs += dt
         elif x["est"]:
@@ -17537,7 +17576,8 @@ def _trace_summary(smps: list, iv: list | None = None, trip_km: float | None = N
         # From the same energy as everything else here (calibrated to the
         # trip), not the raw snapshots, so power, money and Wh/km agree.
         "avg_kw_moving": r(e_mov * 3600.0 / s_mov, 2) if have_e and s_mov > 0 else None,
-        "avg_kw_waiting": r(e_wait * 3600.0 / s_wait, 2) if have_e and s_wait > 0 else None,
+        "avg_kw_waiting": r(e_still * 3600.0 / s_still, 2) if have_e and s_still > 0
+        else (r(e_wait * 3600.0 / s_wait, 2) if have_e and s_wait > 0 else None),
         "max_kw": r(max(float(x[2]) for x in smps if x[2] is not None), 1) if any(x[2] is not None for x in smps) else None,
         "climate_on_min": r(clim_on / 60.0) if clim_known > 0 else None,
         "climate_on_pct": r(100.0 * clim_on / clim_known) if clim_known > 0 else None,
@@ -17802,6 +17842,7 @@ def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_sessio
         t0, t1 = sync_mod.to_epoch(d.start_time) - 30.0, sync_mod.to_epoch(d.end_time) + 30.0
         smps = _trace_samples(veh.vin, t0, t1, session)
         if len(smps) >= 3:
+            smps, unseen = _trace_ends(smps, d, t0 + 30.0, t1 - 30.0)
             iv = _trace_intervals(smps, kwh if kwh > 0 else None)
             trace = {"points": len(smps), "summary": _trace_summary(smps, iv, dist if dist > 0 else None),
                      "series": _trace_series(smps, iv, dist if dist > 0 else None),
@@ -17809,6 +17850,7 @@ def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_sessio
             trace["stats"] = _trace_stats(smps, trace, trip)
             trace["table"] = _trace_rows(smps, iv, dist if dist > 0 else None, trip.get("rate_kwh"))
             trace["calibration"] = iv[0].get("cal") if iv else None
+            trace["unseen_km"] = unseen
             trace["uncalibrated"] = bool(iv and iv[0].get("off"))
             # The money behind the split, at the trip's own price per kWh.
             sm, rate = trace["summary"], trip.get("rate_kwh")

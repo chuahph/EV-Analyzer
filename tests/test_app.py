@@ -15301,3 +15301,41 @@ def test_trip_table_every_five_minutes_adds_up_to_the_trip():
     assert still["whkm"] is None and still["kw"] < 2.3 and still["km"] < 0.2
     assert gap["est"] and abs(gap["kmh"] - 90) < 2
     assert R._trace_rows(s[:200], iv[:199])["width_min"] == 1  # 17 min
+
+
+def test_trip_trace_covers_the_ends_the_stream_missed_and_stands_apart():
+    import time as _t
+    from datetime import datetime, timezone
+    from types import SimpleNamespace as NS
+
+    from app.api import routes as R
+    S = _trace_smp
+
+    # No signal for the last 1.5 km and 3 min: the trip's own end is put on.
+    s = [S(1000 + i * 5.0, 60, 10.0, round(100 + i / 12, 3)) for i in range(121)]      # 10 km
+    d = NS(start_odo_km=100.0, end_odo_km=111.5, distance_km=11.5)
+    full, unseen = R._trace_ends(s, d, 1000.0, 1780.0)
+    assert unseen == 1.5 and full[0] is s[0] and full[-1][3] == 111.5
+    iv = R._trace_intervals(full, 2.0)
+    tb = R._trace_rows(full, iv, 11.5)
+    assert tb["km"] == 11.5 and abs(tb["wh"] - 2000) < 1 and tb["rows"][-1]["est"]
+    assert abs(R._trace_series(full, iv, 11.5)["whkm"][-1] - 2000 / 11.5) < 0.2
+    assert R._trace_summary(full, iv, 11.5)["avg_moving_kmh"] == 60.0      # only what was seen
+    assert R._trace_ends(s, NS(start_odo_km=None, end_odo_km=None, distance_km=11.5), 1000.0, 1780.0) == (s, 0.0)
+    assert R._trace_ends(s, NS(start_odo_km=5.0, end_odo_km=900.0, distance_km=11.5), 0.0, 1780.0)[1] == 0.0
+
+    # Setting off and coming to rest are samples of their own, so standing
+    # power is standing power: it held the pull-away and read 39% high.
+    vin, now = "VTRACESTAND00001", _t.time()
+    try:
+        R._LIVE_MEM[vin] = {"_sign": 1}
+        for i in range(200):
+            roll = i % 40 >= 13
+            R._live_mem_fold(vin, datetime.fromtimestamp(now - 300 + i, timezone.utc).isoformat(), {
+                "Gear": "ShiftStateD", "VehicleSpeed": 20.0 if roll else 0.0, "Odometer": 10.0 + i / 200,
+                "PackVoltage": 400.0, "PackCurrent": (100.0 if roll else 5.0) + i % 2 / 100})
+        sm = R._trace_summary(R._TRACE_PENDING[vin])
+        assert abs(sm["avg_kw_waiting"] - 2.0) < 0.1 and abs(sm["waiting_min"] - 65 / 60) <= 0.1 and sm["stops"] == 4
+    finally:
+        R._LIVE_MEM.pop(vin, None)
+        R._TRACE_PENDING.pop(vin, None)
