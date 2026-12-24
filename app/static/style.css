@@ -3785,6 +3785,7 @@ button.kpi-spot { font: inherit; color: inherit; text-align: left; cursor: point
 .spot-th img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
 .spot-th span { display: block; font-size: 10px; }
 #spot-modal { z-index: 10050; }
+.spot-loc-ok { display: block; color: #3ddc84; margin-bottom: 2px; }
 
 /* Auto Spot: the small camera box that takes the parking photo by itself. */
 #spot-auto { display: none; }

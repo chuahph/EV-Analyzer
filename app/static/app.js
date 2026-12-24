@@ -326,18 +326,45 @@ function spotLocOk(v) {
 }
 function spotLocAsk() {
   if (!("geolocation" in navigator)) return "";
+  if (spotLocOk()) return `<p class="modal-hint spot-loc"><b class="spot-loc-ok">📍 Location allowed ✓</b>
+    <span>Nothing to tap. If the iPhone asks again when you open the Live page, choose Allow.</span></p>`;
   return `<p class="modal-hint spot-loc"><button type="button" class="btn" data-spot-loc>📍 Allow location for car parks</button>
     <span data-spot-locmsg>Lets Auto Spot see a car park where your phone still has signal. Used only when the car's signal is gone.</span></p>`;
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest("[data-spot-loc]");
   if (!b) return;
-  const msg = b.parentElement.querySelector("[data-spot-locmsg]");
-  navigator.geolocation.getCurrentPosition(
-    () => { if (msg) msg.textContent = "Location allowed ✓"; spotSky.c = null; spotLocOk(true); spotLog("phone location allowed"); },
-    (er) => { if (msg) msg.textContent = er && er.code === 1 ? "Location blocked: allow it for this site in the phone's settings." : "Allowed, no fix right now."; spotSky.c = null; },
+  const box = b.parentElement, msg = box.querySelector("[data-spot-locmsg]");
+  const ok = () => { spotSky.c = null; spotLocOk(true); spotLog("phone location allowed"); box.outerHTML = spotLocAsk(); };
+  navigator.geolocation.getCurrentPosition(ok,
+    (er) => {
+      spotSky.c = null;
+      // Timed out: the 10 s run only once it is allowed, so it was, with no
+      // fix here (a basement). Remembered like any other.
+      if (er && er.code === 3) { ok(); return; }
+      if (msg) msg.textContent = er && er.code === 1 ? "Location blocked: allow it for this site in the phone's settings." : "No location from the phone right now: try again outdoors.";
+    },
     { enableHighAccuracy: true, timeout: 10000 });
 });
+// An iPhone can forget a home-screen app's location permission once the app is
+// fully closed, and would then ask in the car park, with nobody to tap. Asked
+// instead as the Live page first opens, once per opening of the app, only if it
+// was allowed here before, and never with the car in gear or moving.
+function spotLocEarly() {
+  if (spotLocEarly.done || STATIC_MODE || !("geolocation" in navigator)) return;
+  if (!spotLocOk() || !spotAutoOn() || !spotOnLive()) return;
+  const L = glLiveState.data, nw = (L && L.now) || {};
+  // Only once the car itself has said Park, heard this visit: a kept reading,
+  // or a gear not known yet (shown as P), may be a car being driven.
+  if (!glLiveState.heard || nw.gear_raw !== "ShiftStateP" || spotSpeed(nw) > 0) return;
+  spotLocEarly.done = true;
+  const ask = () => navigator.geolocation.getCurrentPosition(() => {},
+    (e) => { if (e && e.code === 1) { spotLocOk(false); spotLog("phone location refused"); } },
+    { maximumAge: 600000, timeout: 10000 });
+  if (navigator.permissions && navigator.permissions.query) {
+    navigator.permissions.query({ name: "geolocation" }).then((q) => { if (q.state !== "granted") ask(); }, ask);
+  } else ask();
+}
 let spotInput = null;
 function spotTake() {
   if (!spotInput) {
@@ -810,6 +837,7 @@ setInterval(() => {
       if (spotAuto.run.at && Date.now() - spotAuto.run.at > 180000) spotAutoStop("Camera run stuck over 3 min: ended");
       return;
     }
+    spotLocEarly();
     // Silence counts only while the Live page has been on screen to hear the
     // car: another tab, another app or the phone upright stops the stream
     // (or this timer), and the old reading then looks like lost signal.
@@ -6389,6 +6417,7 @@ function glLiveApply(L) {
   }
   glLiveState.data = L;
   glLiveState.recvAt = Date.now();
+  glLiveState.heard = true;
   try { spotAutoTick(L); } catch (_) { /* never in the way of the live page */ }
   // Kept on the phone so the next time it is turned sideways the page opens
   // on the last reading, not on an empty frame waiting for the stream.
