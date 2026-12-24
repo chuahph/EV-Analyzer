@@ -15369,3 +15369,15 @@ def test_auto_spot_does_not_ask_for_the_wide_screen_class():
     js = (STATIC_DIR / "app.js").read_text()
     assert 'contains("glance-on")' not in js
     assert "function spotOnLive()" in js
+
+
+def test_dashboard_load_keeps_the_newest_answer_and_never_shows_a_server_page():
+    """30 days then 365 picked quickly showed the 30-day figures under 365,
+    and a host's error page went into the page as HTML."""
+    from app.main import STATIC_DIR
+
+    js = (STATIC_DIR / "app.js").read_text()
+    body = js[js.index("async function load() {"):js.index("// Live date/time in the header")]
+    assert body.count("if (seq !== loadSeq) return;") >= 3
+    assert "e.message" not in body and "res.text()" not in body
+    assert 'id="load-note"' in (STATIC_DIR / "index.html").read_text()

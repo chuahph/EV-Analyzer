@@ -3908,3 +3908,33 @@ body.gl-dim #spot-auto { opacity: 1; filter: none; }
 .dive-rows tfoot td { font-weight: 700; border-top: 2px solid var(--border-lift); border-bottom: 0; }
 .dive-rows tr.hi td { background: rgba(245, 158, 11, .12); }
 .dive-rows tr.lo td { background: rgba(34, 197, 94, .12); }
+
+/* The load note, and the figures waiting for their replacement (see load). */
+.load-note { width: 100%; box-sizing: border-box; flex-wrap: nowrap; }
+.load-note > span { flex: 1; min-width: 0; }
+.load-note > .btn { flex: none; }
+#kpis > .loading { grid-column: 1 / -1; }
+.badge.odo-badge.hidden { display: none; }   /* .badge's own display won: an empty box */
+.load-note.quiet { border-color: var(--border); background: var(--panel-2); color: var(--muted); }
+body.reloading #kpis, body.reloading #score-banner { opacity: .45; transition: opacity .2s ease .15s; }
+body.load-empty #score-banner, body.load-empty #kpis ~ * { display: none !important; }
+
+/* Bigger to the finger, the same to the eye. In a row of icons the space is
+   real (padding), so two targets never share a spot; an icon on its own gets
+   an unseen margin. */
+.trip-edit, .trip-diag, .charge-diag, .trip-dive { padding: 8px 7px; margin: -8px 0 -8px 1px; min-width: 30px; }
+.trip-tag { position: relative; }
+.trip-tag::after { content: ""; position: absolute; inset: -7px -3px; }
+.trip-edit { color: inherit; }
+.quick-rate-btn { padding: 5px 7px; }
+.charge-rename-btn, .place-pin { padding: 6px 7px; margin-block: -4px; }
+.default-source-btn, .default-star-btn { padding: 6px 8px; margin-block: -6px; }
+.info-btn, .card h2 .sec-export { position: relative; }
+.info-btn::after, .card h2 .sec-export::after { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
+.gl-dimchip, .gl-flipchip, .gl-engchip, .gl-zoomchip { position: relative; }
+.gl-dimchip::after, .gl-flipchip::after, .gl-engchip::after, .gl-zoomchip::after { content: ""; position: absolute; inset: -9px -2px; }
+.spot-ver { margin: 8px 0 12px; }
+/* Each shortcut as wide as its word: eight equal ones cut "Efficiency" and
+   "Charging" short on every phone. */
+.qn-btn { flex: 1 1 auto; padding-inline: 1px; }
+.qn-btn .qn-label { max-width: none; }

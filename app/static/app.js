@@ -1396,6 +1396,7 @@ function showCar() {
 // Enter a car's dashboard. On the backend, set it as the active car first so the
 // whole dashboard follows it; in the static demo there's only one car to show.
 async function openCar(vin) {
+  wantVin = vin || null;
   if (!STATIC_MODE && vin) {
     try {
       await fetch("/api/active-vehicle", {
@@ -5428,13 +5429,49 @@ async function demoDataset() {
   return demoCache;
 }
 
+// Which load is the newest: a slower, older answer (30 days picked, then 365)
+// came back last and was shown under the newer choice.
+let loadSeq = 0;
+// The window the figures on screen are for: what the selector goes back to
+// when a change could not be loaded.
+let shownRange = null;
+// The car asked for (openCar): another car's figures are never kept for it.
+let wantVin = null;
+const LOAD_TIMEOUT_MS = 90_000;   // a sleeping host takes up to a minute to wake
+function loadNote(msg, retry) {
+  const el = document.getElementById("load-note");
+  if (!el) return;
+  el.classList.toggle("hidden", !msg);
+  el.classList.toggle("quiet", !!msg && !retry);
+  el.querySelector("span").textContent = msg || "";
+  el.querySelector("button").classList.toggle("hidden", !retry);
+}
+document.querySelector("#load-note button")?.addEventListener("click", () => load());
+window.addEventListener("online", () => {
+  const b = document.querySelector("#load-note:not(.hidden) button:not(.hidden)");
+  if (b && !document.body.classList.contains("view-home")) load();
+});
+// Why a load failed, in words: never the server's own error page.
+function loadWhy(e) {
+  if (e && e.name === "AbortError") return "The server did not answer";
+  if (navigator.onLine === false || (e instanceof TypeError && /fetch|load failed|network/i.test(e.message))) return "No connection";
+  return e && e.status ? `The server is not ready (${e.status})` : "Could not load";
+}
 async function load() {
+  const seq = ++loadSeq;
   lastLoadAt = Date.now();
   const rawRange = document.getElementById("range").value;
   const sinceCharge = rawRange === "charge";
   const currentDrive = rawRange === "drive";
   const days = sinceCharge || currentDrive ? 90 : +rawRange;
-  document.getElementById("kpis").innerHTML = '<div class="loading">Loading…</div>';
+  // The figures on screen stay, dimmed, until the new ones are here: cleared
+  // first, a failed refresh left the page without any.
+  const kpiEl = document.getElementById("kpis");
+  if (!lastData || !kpiEl.querySelector(".kpi")) kpiEl.innerHTML = '<div class="loading">Loading…</div>';
+  document.body.classList.toggle("reloading", !!lastData);
+  const slow = setTimeout(() => { if (seq === loadSeq) loadNote("Loading…"); }, 700);
+  const ctl = new AbortController(), limit = setTimeout(() => ctl.abort(), LOAD_TIMEOUT_MS);
+  let staleAt = 0;
   try {
     let d, mode;
     if (STATIC_MODE) {
@@ -5446,9 +5483,14 @@ async function load() {
       const extra = currentDrive ? "&current_drive=1" : (sinceCharge ? "&since_charge=1" : "");
       // current_drive is always just the one trip — no cap to raise there.
       const tripsExtra = !currentDrive ? `&trips_limit=${recentTripsLimit}` : "";
-      const res = await fetch(`/api/summary?days=${days}${extra}${tripsExtra}`);
-      if (!res.ok) throw new Error(await res.text());
+      const res = await fetch(`/api/summary?days=${days}${extra}${tripsExtra}`, { signal: ctl.signal });
+      if (!res.ok) throw Object.assign(new Error("summary"), { status: res.status });
       d = await res.json();
+      if (seq !== loadSeq) return;
+      // With no connection the service worker answers with the last copy it
+      // kept, which looked like today's figures: its own date tells.
+      const at = Date.parse(res.headers.get("date") || "");
+      if (at && Date.now() - at > 10 * 60000) staleAt = at;
       // The summary is what settles and saves a trip that ended out of
       // signal, so anything that must cover the same trips (the driving
       // matrix) reads after it, and again whenever the trips it saw change.
@@ -5456,10 +5498,14 @@ async function load() {
       cardUsedPct = sinceCharge && bal.used_pct != null ? bal.used_pct : null;
       document.dispatchEvent(new CustomEvent("ta:summary-loaded", {detail: {
         sig: [drv.total_drives, drv.total_energy_kwh, bal.used_kwh, bal.vampire_kwh].join("|")}}));
-      const health = await (await fetch("/api/health")).json();
-      mode = health.mode;
-      setBuildInfo(health.build);
+      // Only the badge and the build line: never a reason to show no figures.
+      try {
+        const health = await (await fetch("/api/health", { signal: ctl.signal })).json();
+        mode = health.mode;
+        setBuildInfo(health.build);
+      } catch (_) { mode = document.getElementById("mode-badge").textContent.trim() || "live"; }
     }
+    if (seq !== loadSeq) return;
 
     const badge = document.getElementById("mode-badge");
     badge.textContent = mode;
@@ -5531,27 +5577,56 @@ async function load() {
     fillCarInfo(d.vehicle);
 
     lastData = d;
-    renderScore(d);
-    renderKpis(d);
-    renderWeekCompare(d);
-    renderCharts(d);
-    renderBattery(d);
-    renderLists(d);
-    renderInsights(d);
-    renderNarrative(d);
-    renderPlanner(d);
-    renderAssessment(d.assessment, d.currency);
-    renderRecommendations(d.recommendations, d.currency);
-    renderQuickNav();
-    renderGlance(d);
+    shownRange = rawRange;
+    document.body.classList.remove("load-empty");
+    // Each on its own: one part that cannot be drawn does not take the rest
+    // of the page with it.
+    const broken = [];
+    for (const [what, draw] of [
+      ["score", () => renderScore(d)], ["key numbers", () => renderKpis(d)],
+      ["week comparison", () => renderWeekCompare(d)], ["charts", () => renderCharts(d)],
+      ["battery", () => renderBattery(d)], ["trips and charges", () => renderLists(d)],
+      ["insights", () => renderInsights(d)], ["month in words", () => renderNarrative(d)],
+      ["trip planner", () => renderPlanner(d)],
+      ["assessment", () => renderAssessment(d.assessment, d.currency)],
+      ["tips", () => renderRecommendations(d.recommendations, d.currency)],
+      ["shortcuts", () => renderQuickNav()], ["sideways page", () => renderGlance(d)],
+    ]) {
+      try { draw(); } catch (err) { broken.push(what); console.error("render " + what, err); }
+    }
+    if (staleAt) loadNote(`No connection: figures from ${footerDateFmt.format(staleAt)} ${hhmm(new Date(staleAt))}`, true);
+    else loadNote(broken.length ? `Could not draw: ${broken.join(", ")}` : "", broken.length > 0);
 
     const now = new Date();
     const windowText = d.window_label || `${d.window_days}-day window`;
     document.getElementById("footer-meta").textContent =
       `Generated ${footerDateFmt.format(now)} ${hhmm(now)} MYT · ${windowText} · EV Analyzer v0.1`;
   } catch (e) {
-    document.getElementById("kpis").innerHTML =
-      `<div class="loading">Could not load data: ${e.message}</div>`;
+    if (seq !== loadSeq) return;
+    console.error("load", e);
+    const mine = lastData && (!wantVin || [lastData.active_vin, lastData.vehicle && lastData.vehicle.vin].includes(wantVin));
+    if (mine && shownRange != null) {
+      // Back to the window the figures are for: the selector said 7 days over
+      // the figures of another window.
+      const sel = document.getElementById("range"), name = sel.options[sel.selectedIndex];
+      const asked = name ? name.textContent.trim() : "";
+      const moved = sel.value !== shownRange;
+      if (moved) {
+        sel.value = lastRange = shownRange;
+        document.dispatchEvent(new CustomEvent("ta:window-changed"));
+      }
+      loadNote(moved ? `${loadWhy(e)}: ${asked} not loaded, still showing ${sel.options[sel.selectedIndex].textContent.trim()}`
+        : `${loadWhy(e)}: showing the figures from before`, true);
+      if (!kpiEl.querySelector(".kpi")) try { renderKpis(lastData); } catch (_) { /* said above */ }
+    } else {
+      lastData = null;
+      document.body.classList.add("load-empty");
+      kpiEl.innerHTML = '<div class="loading">No figures yet</div>';
+      loadNote(loadWhy(e), true);
+    }
+  } finally {
+    clearTimeout(slow); clearTimeout(limit);
+    if (seq === loadSeq) document.body.classList.remove("reloading");
   }
 }
 
@@ -7933,7 +8008,8 @@ function renderGlance(d) {
   glPaint(el, `<div class="gl-main" style="--tc:${cur_tab.c}">${GL_FRAME}
     <div class="gl-head"><span class="gl-tabname">${h(cur_tab.label)}</span><h2>${h(name)}</h2>
       <span class="gl-sub">${h(glanceTab === "live"
-        ? (glLiveState.data && glLiveState.data.driving ? `drive since ${tripWhen(glLiveState.data.trip.start_time)}` : "right now")
+        ? (glLiveState.data && glLiveState.data.driving && glLiveState.data.trip && glLiveState.data.trip.start_time
+          ? `drive since ${tripWhen(glLiveState.data.trip.start_time)}` : "right now")
         : (d.window_label || `${d.window_days}-day window`))}</span>
       ${pg.head || ""}
       ${glanceTab === "live" ? '<span class="gl-chip tone-warn gl-stalechip">Car Signal Weak · Catching Up</span>' : ""}
