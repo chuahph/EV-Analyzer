@@ -15358,3 +15358,14 @@ def test_app_tour_video_answers_byte_ranges():
         r = client.get(url)
         assert (r.status_code, r.content) == (200, data)
         assert r.headers["content-type"] == "video/mp4"
+
+
+def test_auto_spot_does_not_ask_for_the_wide_screen_class():
+    """A phone turned sideways shows the Live page by a media query, without
+    body.glance-on: checks asking for that class kept the no-signal camera
+    (and the wait before an update's reload) from ever working on a phone."""
+    from app.main import STATIC_DIR
+
+    js = (STATIC_DIR / "app.js").read_text()
+    assert 'contains("glance-on")' not in js
+    assert "function spotOnLive()" in js

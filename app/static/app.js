@@ -369,8 +369,8 @@ async function spotShrink(file) {
 }
 function spotSay(msg) {
   spot.msg = msg; spot.msgT = Date.now();
-  if (lastData) { renderKpis(lastData); if (document.body.classList.contains("glance-on")) renderGlance(lastData); }
-  setTimeout(() => { if (Date.now() - spot.msgT >= 5900) { spot.msg = ""; if (lastData) { renderKpis(lastData); if (document.body.classList.contains("glance-on")) renderGlance(lastData); } } }, 6000);
+  if (lastData) { renderKpis(lastData); if (glanceVisible()) renderGlance(lastData); }
+  setTimeout(() => { if (Date.now() - spot.msgT >= 5900) { spot.msg = ""; if (lastData) { renderKpis(lastData); if (glanceVisible()) renderGlance(lastData); } } }, 6000);
 }
 // Where and when, as the phone knows it at the moment of the photo: the car's
 // last position and odometer from the live page, and the clock.
@@ -568,7 +568,7 @@ function spotLog(msg) {
 }
 try {
   const at = +localStorage.getItem("spotArmedAt") || 0;
-  if (at && Date.now() - at < 30 * 60000) { spotAuto._armed = true; spotLog("armed again after reopening"); }
+  if (at && Date.now() - at < 30 * 60000) { spotAuto._armed = true; spotAuto.drivenAt = at; spotLog("armed again after reopening"); }
 } catch (_) { /* private mode */ }
 function spotAutoOn() { return glPref("autoSpot", "on") !== "off"; }
 // In its mount the phone is sideways. Upright, it is in a hand: parked
@@ -576,6 +576,11 @@ function spotAutoOn() { return glPref("autoSpot", "on") !== "off"; }
 // left to look for "the car stopping" would photograph the lift and drop the
 // real spot photo. No camera then.
 function spotMounted() { return window.innerWidth > window.innerHeight; }
+// The Live page is on screen. Not body.glance-on: a phone turned sideways
+// shows the page by a media query and never has that class (it is set only by
+// the wide-screen button), so the no-signal check, which asked for it, had
+// never once run on a phone (24 Dec).
+function spotOnLive() { return glanceTab === "live" && glanceVisible() && document.visibilityState === "visible"; }
 // The last photo Auto Spot took: {id | qid, at (ms), via "P" | "still",
 // thumb (64x48 grey)}. A short stop (dropping someone off) is a P like any
 // other, so: driven on within SPOT_SHORT_MS, that photo is removed; and the
@@ -666,7 +671,7 @@ function spotAutoTick(L) {
   // took a photo every ~10 s (29 Nov, in test).
   const heardAt = nw.ts ? +nw.ts * 1000 : Date.now() - (+nw.age_sec || 0) * 1000;
   const heardNow = nw.age_sec != null && nw.age_sec < 15 && heardAt > (spotAuto.lastRunAt || 0);
-  if (heardNow && ((gear && gear !== "P") || moving)) { spotAuto.armed = true; spotAuto.pSince = 0; spotAuto.retries = 0; spotAuto.retryAt = 0; }
+  if (heardNow && ((gear && gear !== "P") || moving)) { spotAuto.armed = true; spotAuto.drivenAt = Date.now(); spotAuto.pSince = 0; spotAuto.retries = 0; spotAuto.retryAt = 0; }
   if (spotAuto.run) {
     // The ask box (no signal) closes once the car is heard again, driving.
     // Heard since the camera opened, not just lately: near home the camera
@@ -722,6 +727,9 @@ const SPOT_SKY_ACC_M = 60;
 const SPOT_STOP_KMH = 5;
 function spotSky() {
   const c = spotSky.c;
+  // Not answered in 15 s (its own 10 s limit does not run while an iPhone's
+  // permission question is on screen): unknown, not asked for ever.
+  if (c && c.state === "asking" && Date.now() - c.at > 15000) c.state = "noperm";
   if (c && Date.now() - c.at < 60000) return c;
   const r = spotSky.c = { at: Date.now(), state: "asking" };
   const done = (state, acc, moving) => { if (spotSky.c === r) Object.assign(r, { state, acc: acc ? Math.round(acc) : 0, moving: !!moving }); };
@@ -777,7 +785,7 @@ function spotStatus(t) {
   spotAuto.status = t;
   const el = document.querySelector(".gl-spotstat");
   if (el && t) el.textContent = t;
-  else if (lastData && document.body.classList.contains("glance-on")) renderGlance(lastData);
+  else if (lastData && glanceVisible()) renderGlance(lastData);
 }
 function spotNearPlace(lat, lon) {
   if (lat == null || lon == null) return null;
@@ -802,10 +810,18 @@ setInterval(() => {
       if (spotAuto.run.at && Date.now() - spotAuto.run.at > 180000) spotAutoStop("Camera run stuck over 3 min: ended");
       return;
     }
+    // Silence counts only while the Live page has been on screen to hear the
+    // car: another tab, another app or the phone upright stops the stream
+    // (or this timer), and the old reading then looks like lost signal.
+    const t = Date.now(), seen = spotOnLive() && spotMounted();
+    if (!seen || t - (spotAuto.tickAt || 0) > 6000) spotAuto.viewSince = t;
+    spotAuto.tickAt = t;
+    if (!seen) spotAuto.pSince = 0;
     const L = glLiveState.data, nw = (L && L.now) || {};
     if (nw.age_sec == null || !glLiveState.recvAt) { spotStatus(null); return; }
-    const quiet = +nw.age_sec + (Date.now() - glLiveState.recvAt) / 1000;
-    if (quiet < 6 || !document.body.classList.contains("glance-on")) spotStatus(null);
+    const viewed = (t - spotAuto.viewSince) / 1000;
+    const quiet = Math.min(+nw.age_sec + (t - glLiveState.recvAt) / 1000, seen ? viewed : Infinity);
+    if (quiet < 6 || !spotOnLive()) spotStatus(null);
     // Past the wait but held back: say why, once per reason.
     const why = (r) => {
       if (quiet >= SPOT_QUIET_NEAR_S) spotStatus("no camera: " + r);
@@ -819,7 +835,7 @@ setInterval(() => {
       && Date.now() - la.at <= SPOT_SHORT_MS;
     if (afterShort) {
       if (quiet < SPOT_QUIET_S) { if (quiet >= 6) spotStatus(`car quiet ${Math.round(quiet)} s after a P photo · looking again at ${SPOT_QUIET_S} s`); return; }
-      if (!spotAutoOn() || document.visibilityState !== "visible" || !document.body.classList.contains("glance-on")) return;
+      if (!spotAutoOn() || !spotOnLive()) return;
       if (!spotMounted()) return why("phone upright (not in its mount)");
       spotLastAuto({ ...la, followed: true });
       spotLog(`no signal ${Math.round(quiet)} s within ${Math.round((Date.now() - la.at) / 60000)} min of a P photo: camera on, new photo only if the view differs`);
@@ -830,8 +846,24 @@ setInterval(() => {
     if (Date.now() < (spotAuto.retryAt || 0)) { spotStatus("camera failed: trying again shortly"); return; }
     if (!spotAutoOn()) return why("Auto Spot is off");
     if (document.visibilityState !== "visible") return why("app not on screen");
-    if (!document.body.classList.contains("glance-on")) return why("not on the Live page");
+    if (!spotOnLive()) return why("not on the Live page");
     if (!spotMounted()) return why("phone upright (not in its mount)");
+    // The car did say Park, but no frame came after it to count the 3 s on
+    // (spotAutoTick runs per frame), or it came late, sent once the car had
+    // signal again: counted here on the phone's own clock. Only soon after
+    // driving, and not on a reading from before the page was on screen until
+    // the stream has had time to send a newer one.
+    if (saidP) {
+      if (t - (spotAuto.drivenAt || 0) > 10 * 60000) return why("last heard in P, not driven for 10 min");
+      if (glLiveState.recvAt < spotAuto.viewSince && viewed < 8) return;
+      if (!spotAuto.pSince) spotAuto.pSince = t;
+      if (t - spotAuto.pSince < SPOT_AUTO_P_MS) return;
+      if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return why("no camera in this browser");
+      spotAuto.armed = false;
+      spotLog(`in P 3 s, nothing after it from the car: camera on`);
+      spotAutoRun();
+      return;
+    }
     // Last heard at town speed (or stopped at the barrier), then nothing: the
     // signal went. With the full field set the car sends pack current every
     // second, standing at a light included, so a 30 s silence is lost signal,
@@ -847,7 +879,7 @@ setInterval(() => {
     // is only the car's that drops out (its modem is weaker), and the camera
     // then waited through the drive and photographed a light in D (29 Nov).
     // Away from saved places, only with the phone off the server as well.
-    const phoneOff = navigator.onLine === false || Date.now() - glLiveState.recvAt >= SPOT_PHONE_OFF_MS;
+    const phoneOff = navigator.onLine === false || t - Math.max(glLiveState.recvAt, spotAuto.viewSince) >= SPOT_PHONE_OFF_MS;
     // The quick 12 s only rolling in (or with the phone's signal gone too):
     // last heard standing near one, it may be a light by it, and waits 30 s.
     const quick = near && (v > SPOT_STOP_KMH || phoneOff);
@@ -857,7 +889,6 @@ setInterval(() => {
       return;
     }
     if (v > SPOT_CRAWL_KMH) return why(`last heard at ${Math.round(v)} km/h`);
-    if (saidP) return why("last heard in P");
     // Last heard standing in D, away from saved places: a light, a queue or
     // a pick-up bay, whatever the phone's signal or GPS says (30 Nov: with
     // both in strong signal, the camera opened at a light once this check
@@ -6143,6 +6174,9 @@ try {
     // Its age was right when it was saved; add the time since.
     if (kept.L.now && kept.L.now.age_sec != null) kept.L.now.age_sec += Math.round((Date.now() - kept.at) / 1000);
     glLiveState.data = kept.L;
+    // Reopened with no signal, no frame would ever set this, and Auto Spot's
+    // no-signal check waited on it for good.
+    glLiveState.recvAt = Date.now();
   }
 } catch (_) { /* nothing kept */ }
 function glanceVisible() {
@@ -9809,7 +9843,7 @@ if ("serviceWorker" in navigator) {
     // camera is out: the reload waits for the next moment that is not (the
     // app brought back, the car parked and no camera).
     const busy = () => !!(spotAuto.run || (glLiveState.data && glLiveState.data.driving
-      && document.body.classList.contains("glance-on") && document.visibilityState === "visible"));
+      && glanceVisible() && document.visibilityState === "visible"));
     const go = () => { if (reloading) return; reloading = true; window.location.reload(); };
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (!busy()) { go(); return; }
