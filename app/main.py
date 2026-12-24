@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse,
-                               RedirectResponse)
+                               RedirectResponse, Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 
 from .api.routes import router as api_router
@@ -437,6 +437,44 @@ def _startup() -> None:
 
 
 app.include_router(api_router)
+
+TOUR_PATH = STATIC_DIR / "docs" / "app-tour.mp4"
+
+
+# iOS plays a video only from a server that answers byte ranges, and this
+# Starlette's StaticFiles always sends the whole file. Declared before the
+# mount, so it is matched first.
+@app.api_route("/static/docs/app-tour.mp4", methods=["GET", "HEAD"], include_in_schema=False)
+def app_tour(request: Request) -> Response:
+    size = TOUR_PATH.stat().st_size
+    start, end, status = 0, size - 1, 200
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=86400"}
+    m = re.fullmatch(r"bytes=(\d*)-(\d*)", request.headers.get("range", "").strip())
+    if m and (m[1] or m[2]):
+        if m[1]:
+            start = int(m[1])
+            end = min(int(m[2]), size - 1) if m[2] else size - 1
+        else:                       # the last N bytes
+            start = max(0, size - int(m[2]))
+        if start > end:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+        status = 206
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    headers["Content-Length"] = str(end - start + 1)
+    if request.method == "HEAD":
+        return Response(status_code=status, headers=headers, media_type="video/mp4")
+
+    def body():
+        left = end - start + 1
+        with TOUR_PATH.open("rb") as f:
+            f.seek(start)
+            while left > 0 and (block := f.read(min(262144, left))):
+                left -= len(block)
+                yield block
+
+    return StreamingResponse(body(), status_code=status, headers=headers, media_type="video/mp4")
+
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 

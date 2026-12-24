@@ -234,6 +234,18 @@
         order</strong> — Step 5 must come before you first sign in (Step 6).
       </p>
 
+      <!-- The app tour: made-up data, loaded only when played. -->
+      <div class="guide-easy guide-tour">
+        <strong>🎬 See what the app does (4 min)</strong>
+        A tour of the main features, with voice and subtitles. It uses made-up data.
+        <video id="tour-video" controls playsinline preload="none" width="1280" height="720"
+               poster="/static/docs/app-tour.jpg" src="/static/docs/app-tour.mp4"
+               aria-label="EV Analyzer app tour"></video>
+        <div class="guide-easy-links">
+          <a class="btn" href="/static/docs/app-tour.mp4" target="_blank" rel="noopener" download="EV Analyzer - App Tour.mp4">⬇ Video (9 MB)</a>
+        </div>
+      </div>
+
       <!-- The easy version: the same setup in 11 plain steps, as a page and a
            PDF to read on the side or share (app/static/docs/easy-setup.*;
            regenerate the PDF from the HTML when either changes). -->

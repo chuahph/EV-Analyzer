@@ -3858,6 +3858,7 @@ body.gl-dim #spot-auto { opacity: 1; filter: none; }
 .guide-easy li { margin: 1px 0; }
 .guide-easy b { color: var(--text); }
 .guide-easy-links { display: flex; gap: 8px; flex-wrap: wrap; }
+.guide-tour video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; margin: 10px 0; border-radius: 8px; background: #000; }
 .guide-easy .small-note { margin: 8px 0 0; font-size: 11.5px; }
 /* Trip deep dive */
 .trip-dive { background: none; border: 0; padding: 0 2px; margin-left: 4px; cursor: pointer; font-size: 13px; opacity: .8; }

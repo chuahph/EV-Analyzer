@@ -8971,6 +8971,13 @@ function renderQuickNav() {
 function openModal(id) { document.getElementById(id).classList.remove("hidden"); }
 function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
 
+// The app tour stops when the Setup Guide closes, however it was closed: a
+// hidden video would go on talking.
+new MutationObserver(() => {
+  const v = document.getElementById("tour-video");
+  if (v && !v.paused && document.getElementById("setup-modal").classList.contains("hidden")) v.pause();
+}).observe(document.getElementById("setup-modal"), { attributes: true, attributeFilter: ["class"] });
+
 // Generic close handlers (× button and backdrop click).
 document.querySelectorAll(".modal").forEach((m) => {
   m.addEventListener("click", (e) => {
