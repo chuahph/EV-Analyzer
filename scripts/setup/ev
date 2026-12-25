@@ -13,9 +13,9 @@ IMG=ev-analyzer NAME=ev-app LOCAL=http://127.0.0.1:8000
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo: sudo ev $*" >&2; exit 1; }
 say() { printf '%s  %s\n' "$(date '+%F %T')" "$*"; }
 
-healthy() {   # up to 90 s: a first start creates the database
+healthy() {   # up to 150 s: a first start creates the database, on a small server
   local i
-  for i in $(seq 1 45); do
+  for i in $(seq 1 75); do
     curl -fsS -m 5 "$LOCAL/api/ping" >/dev/null 2>&1 && return 0
     sleep 2
   done

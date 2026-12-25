@@ -66,6 +66,11 @@ ask TESLA_CLIENT_SECRET "Tesla Client Secret (hidden as you paste)" '^[[:graph:]
 ask APP_PASSCODE "Make up a passcode for your app (6 or more)" '^[^[:space:]]{6,}$' "Use 6 characters or more, no spaces."
 
 b "2 of 5  Your Google project"
+# One made earlier and deleted since: start again with a new one.
+if [ -n "${PROJECT:-}" ]; then
+  ST=$(gcloud --quiet projects describe "$PROJECT" --format='value(lifecycleState)' 2>/dev/null || true)
+  if [ "$ST" = DELETE_REQUESTED ]; then PROJECT="" ZONE=${EV_ZONE:-us-central1-a}; fi
+fi
 if [ -z "${PROJECT:-}" ]; then
   PROJECT=${EV_PROJECT:-ev-analyzer-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')}
   gcloud --quiet projects describe "$PROJECT" >/dev/null 2>&1 \
@@ -87,8 +92,9 @@ ok "server service is on"
 # A mail once the month's cost reaches 1, and again at 5, in the account's currency. It warns; Google has no switch
 # that stops charges.
 ACC=$(gcloud billing projects describe "$PROJECT" --format='value(billingAccountName.basename())')
-if gcloud --quiet billing budgets list --billing-account="$ACC" --format='value(displayName)' 2>/dev/null | grep -qx "EV Analyzer" \
-   || gcloud --quiet billing budgets create --billing-account="$ACC" --display-name="EV Analyzer" --budget-amount=5 \
+BUDGETS=$(gcloud --quiet billing budgets list --billing-project="$PROJECT" --billing-account="$ACC" --format='value(displayName)' 2>/dev/null || true)
+if grep -qx "EV Analyzer" <<<"$BUDGETS" \
+   || gcloud --quiet billing budgets create --billing-project="$PROJECT" --billing-account="$ACC" --display-name="EV Analyzer" --budget-amount=5 \
         --filter-projects="projects/$PROJECT" --threshold-rule=percent=0.2 --threshold-rule=percent=1.0 >/dev/null 2>&1; then
   ok "budget alert: Google mails you once the cost reaches 1 (in your currency)"
 else
@@ -102,17 +108,40 @@ IP=$(g compute addresses describe ev-ip --region=$REGION --format='value(address
 ok "address $IP"
 g compute firewall-rules describe ev-web >/dev/null 2>&1 \
   || g compute firewall-rules create ev-web --allow=tcp:80,tcp:443 --target-tags=ev-analyzer >/dev/null
-if ! g compute instances describe $VM --zone="$ZONE" >/dev/null 2>&1; then
-  g compute instances create $VM --zone="$ZONE" --machine-type=e2-micro \
+make_vm() {
+  g compute instances create $VM --zone="$1" --machine-type=e2-micro \
     --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud \
     --boot-disk-size=30GB --boot-disk-type=pd-standard \
     --address="$IP" --network-tier=STANDARD --tags=ev-analyzer \
-    --shielded-secure-boot --no-service-account --no-scopes >/dev/null
+    --shielded-secure-boot --no-service-account --no-scopes 2>&1
+}
+if ! g compute instances describe $VM --zone="$ZONE" >/dev/null 2>&1; then
+  # One building of the region can be full; the others are just as free.
+  MADE=""
+  for z in "$ZONE" us-central1-a us-central1-b us-central1-c us-central1-f; do
+    if OUT=$(make_vm "$z"); then ZONE=$z MADE=1; break; fi
+    grep -qiE 'EXHAUSTED|does not have enough resources|stockout|currently unavailable' <<<"$OUT" || break
+    echo "  $z is full just now, trying another"
+  done
+  [ -n "$MADE" ] || die "Google did not make the server: $(tail -3 <<<"$OUT")"
+  keep ZONE
 fi
 ok "server made (e2-micro, the free size)"
 
 b "4 of 5  Point your web name at it"
-dns() { curl -fsS -m 10 "https://dns.google/resolve?name=$1&type=A" 2>/dev/null | grep -o '"data": *"[0-9.]*"' | grep -o '[0-9][0-9.]*' | paste -sd' ' || true; }
+# Asked of the web name's own servers: the ones in between remember "no such
+# name", asked for just before you add it, for up to half an hour.
+dns() {
+  local ns a=""
+  if command -v dig >/dev/null; then
+    for ns in $(dig +short +time=3 +tries=2 NS "$DOMAIN" 2>/dev/null | head -2); do
+      a=$(dig +short +time=3 +tries=2 "@$ns" A "$1" 2>/dev/null | grep -E '^[0-9.]+$' | paste -sd' ' || true)
+      [ -z "$a" ] || break
+    done
+  fi
+  [ -n "$a" ] || a=$(curl -fsS -m 10 "https://dns.google/resolve?name=$1&type=A" 2>/dev/null | grep -o '"data": *"[0-9.]*"' | grep -o '[0-9][0-9.]*' | paste -sd' ' || true)
+  printf '%s' "$a"
+}
 pointed() { [ "$(dns "$DOMAIN")" = "$IP" ] && [ "$(dns "telemetry.$DOMAIN")" = "$IP" ]; }
 if ! pointed; then
   cat <<EOF

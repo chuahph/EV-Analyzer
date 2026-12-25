@@ -34,16 +34,29 @@ if [ "$(free -m | awk '/Mem:/{print $2}')" -lt 2048 ] && [ ! -f /swapfile ]; the
   { fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap -q /swapfile && swapon /swapfile \
     && echo '/swapfile none swap sw 0 0' >> /etc/fstab; } >>"$LOG" 2>&1 || echo "  (no swap: carrying on)"
 fi
+# Before Docker first starts. Google's network carries 1460-byte packets, not
+# Docker's 1500; and strangers knock on an open port for years, so logs are capped.
+mkdir -p /etc/docker
+[ -f /etc/docker/daemon.json ] || echo '{"mtu":1460,"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"}}' > /etc/docker/daemon.json
 export DEBIAN_FRONTEND=noninteractive
 APT=(apt-get -o DPkg::Lock::Timeout=300 -qq)
 { "${APT[@]}" update
-  "${APT[@]}" install -y docker.io docker-buildx git curl jq openssl certbot nginx libnginx-mod-stream \
+  "${APT[@]}" install -y docker.io docker-buildx git curl jq openssl certbot nginx libnginx-mod-stream ca-certificates bind9-dnsutils \
     python3-zmq python3-requests; } >>"$LOG" 2>&1
 systemctl enable --now docker >>"$LOG" 2>&1
 
 say "Checking that your web name points here"
-# Asked of public DNS, not of this box, which may remember an old answer.
-dns() { curl -fsS -m 10 "https://dns.google/resolve?name=$1&type=A" | jq -r '[.Answer[]? | select(.type==1) | .data] | join(" ")'; }
+# Asked of the web name's own servers: the ones in between remember an earlier
+# "no such name" for up to half an hour. Those only if it cannot be asked.
+dns() {
+  local ns a=""
+  for ns in $(dig +short +time=3 +tries=2 NS "$DOMAIN" 2>/dev/null | head -2); do
+    a=$(dig +short +time=3 +tries=2 "@$ns" A "$1" 2>/dev/null | grep -E '^[0-9.]+$' | paste -sd' ' || true)
+    [ -z "$a" ] || break
+  done
+  [ -n "$a" ] || a=$(curl -fsS -m 10 "https://dns.google/resolve?name=$1&type=A" | jq -r '[.Answer[]? | select(.type==1) | .data] | join(" ")' || true)
+  printf '%s' "$a"
+}
 IP=${SERVER_IP:-$(curl -fsS -m 5 -H 'Metadata-Flavor: Google' \
   http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip 2>/dev/null \
   || curl -fsS -m 10 https://api.ipify.org)}

@@ -200,7 +200,7 @@ cat > "$CONF_DIR/config.json" <<EOF
     "server_key": "/etc/letsencrypt/live/$TELEMETRY_HOST/privkey.pem"
   },
   "zmq": {
-    "addr": "tcp://0.0.0.0:5284"
+    "addr": "tcp://${FT_LISTEN:-0.0.0.0}:5284"
   },
   "records": {
     "V": ["zmq"],
@@ -266,8 +266,21 @@ fi
 # from now, which is exactly the kind of failure this project keeps meeting.
 mkdir -p /etc/letsencrypt/renewal-hooks/deploy
 cat > /etc/letsencrypt/renewal-hooks/deploy/restart-fleet-telemetry.sh <<'EOF'
-#!/bin/sh
+#!/bin/bash
 docker restart fleet-telemetry >/dev/null 2>&1 || true
+# Does the car still trust the certificate? It was told what to trust when it
+# was connected; if the new one is signed by anything else, it is told again.
+[ -r /etc/tesla/bridge.env ] || exit 0
+. /etc/tesla/bridge.env
+live="/etc/letsencrypt/live/$TELEMETRY_HOST"
+if [ -s /etc/tesla/car-trusts.pem ] \
+   && openssl verify -CAfile /etc/tesla/car-trusts.pem -no-CApath -no-CAstore -untrusted "$live/chain.pem" "$live/cert.pem" >/dev/null 2>&1; then
+  exit 0
+fi
+echo "the new certificate has another signer: sending the car its settings again"
+if [ -x /usr/local/bin/ev ]; then touch /var/lib/ev-analyzer/connect.request
+else curl -fsS "$APP_URL/car" -o /run/car.sh && bash /run/car.sh; fi
+exit 0
 EOF
 chmod +x /etc/letsencrypt/renewal-hooks/deploy/restart-fleet-telemetry.sh
 

@@ -24,6 +24,7 @@ def box(monkeypatch, tmp_path):
     monkeypatch.setattr(s, "app_passcode", "hello1234")
     monkeypatch.setattr(s, "sync_key", "k" * 48)
     one_server._paired.clear()
+    one_server._asking_since.clear()
     init_db()
     yield tmp_path
 
@@ -57,6 +58,13 @@ def test_new_install_opens_on_the_checklist(client, monkeypatch):
     assert (r.status_code, r.headers["location"]) == (303, "/setup")
     assert client.get("/?look", follow_redirects=False).status_code == 200
     assert _status(client)["linked"] is False
+    # Signed in but nothing from the car yet: still the checklist.
+    monkeypatch.setattr(state, "active_token", lambda s: "tok")
+    monkeypatch.setattr(state, "active_vin", lambda s: VIN)
+    monkeypatch.setattr(one_server, "_arriving", lambda s, v: False)
+    assert client.get("/", follow_redirects=False).status_code == 303
+    monkeypatch.setattr(one_server, "_arriving", lambda s, v: True)
+    assert client.get("/", follow_redirects=False).status_code == 200
     monkeypatch.delenv("EV_ONE_SERVER")
     assert client.get("/", follow_redirects=False).status_code == 200
 
@@ -144,3 +152,33 @@ def test_a_car_tesla_skipped_is_not_taken_as_connected():
     assert s.index("fields sent:") < sent < s.index('say "Checking whether the car has it yet"')
     for reason in ("missing_key", "max_configs", "unsupported_firmware", "unsupported_hardware"):
         assert f'die "{reason}: ' in s
+
+
+def test_an_unapproved_key_is_asked_about_less_and_less(box, monkeypatch):
+    """Every question to Tesla may cost: at once a minute for ever, a sign-in
+    left without approving the key would run up a bill."""
+    clock, asked = [1000.0], []
+
+    class R:
+        def raise_for_status(self): ...
+        def json(self): return {"response": {"unpaired_vins": [VIN]}}
+
+    monkeypatch.setattr(one_server.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(one_server.httpx, "post", lambda *a, **k: asked.append(clock[0]) or R())
+    with SessionLocal() as s:
+        for _ in range(24 * 60):           # the box, once a minute for a day
+            assert one_server.key_paired(s, VIN) is False
+            clock[0] += 60
+    assert 15 < len(asked) < 70
+    one_server.setup_page()                # looking again: asked at once
+    n = len(asked)
+    with SessionLocal() as s:
+        one_server.key_paired(s, VIN)
+    assert len(asked) == n + 1
+
+
+def test_the_car_is_told_to_trust_more_than_todays_certificate():
+    d = ROOT / "scripts" / "telemetry"
+    two, one = (d / "02-configure-vehicle.sh").read_text(), (d / "01-vm-setup.sh").read_text()
+    assert "ISRG_Root_*.crt" in two and "/etc/tesla/car-trusts.pem" in two
+    assert "openssl verify -CAfile /etc/tesla/car-trusts.pem" in one

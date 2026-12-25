@@ -344,7 +344,14 @@ else
 fi
 
 say "Building the configuration"
-CA=$(sed ':a;N;$!ba;s/\n/\\n/g' "/etc/letsencrypt/live/$TELEMETRY_HOST/chain.pem")
+# What the car will trust. The chain of today's certificate alone is not
+# enough: Let's Encrypt may sign the next one, 60 days on, with another
+# intermediate, and the car then refuses this server without a word
+# (teslamotors/fleet-telemetry #415). So its long-lived roots go along too.
+CHAIN="/etc/letsencrypt/live/$TELEMETRY_HOST/chain.pem"
+{ cat "$CHAIN"; for r in /usr/share/ca-certificates/mozilla/ISRG_Root_*.crt; do
+    if [ -f "$r" ]; then echo; cat "$r"; fi; done; } | grep -v '^[[:space:]]*$' > "$WORK/ca.pem"
+CA=$(sed ':a;N;$!ba;s/\n/\\n/g' "$WORK/ca.pem")
 cat > "$WORK/config.json" <<EOF
 {
   "vins": ["$VIN"],
@@ -473,6 +480,9 @@ esac
 # fields simply stop arriving; nothing anywhere says why.
 if [ "${HTTP:0:1}" = "2" ]; then
   mkdir -p "$(dirname "$LEVEL_FILE")"
+  # What the car now trusts: each renewal is checked against it (see the
+  # renewal hook of 01-vm-setup.sh).
+  cp "$WORK/ca.pem" /etc/tesla/car-trusts.pem
   if [ "${TELEMETRY_V3:-0}" = "1" ]; then echo 3 > "$LEVEL_FILE"
   elif [ "${TELEMETRY_V2:-0}" = "1" ]; then echo 2 > "$LEVEL_FILE"
   else echo 1 > "$LEVEL_FILE"; fi

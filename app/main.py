@@ -539,7 +539,7 @@ def index(request: Request) -> Response:
     # there comes back here with the sample data.
     if one_server.enabled() and "look" not in request.query_params:
         with SessionLocal() as session:
-            if not state.active_token(session):
+            if one_server.unfinished(session):
                 return RedirectResponse("/setup", status_code=303)
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     html = (html

@@ -24,9 +24,12 @@ from .config import get_settings
 from .database import get_session
 
 router = APIRouter()
-# Asked of Tesla at most this often: every open page and the box ask here.
-PAIRED_CACHE_SEC = 20.0
+# Asked of Tesla at most this often: every open page and the box ask here, and
+# Tesla may charge for each question. So while the key stays unapproved, less
+# and less often: {asking for less than: every}. Opening the page starts over.
+PAIRED_EVERY_SEC = ((15 * 60.0, 20.0), (2 * 3600.0, 300.0), (float("inf"), 3600.0))
 _paired: dict[str, tuple[float, bool | None]] = {}
+_asking_since: dict[str, float] = {}
 
 
 def enabled() -> bool:
@@ -49,7 +52,9 @@ def _connect() -> dict:
 def key_paired(session: Session, vin: str) -> bool | None:
     """Whether the car has approved this app's key; None when Tesla does not say."""
     at, was = _paired.get(vin, (0.0, None))
-    if at and time.monotonic() - at < PAIRED_CACHE_SEC:
+    now = time.monotonic()
+    asking = now - _asking_since.setdefault(vin, now)
+    if at and now - at < next(every for upto, every in PAIRED_EVERY_SEC if asking < upto):
         return was
     out = None
     try:
@@ -82,6 +87,15 @@ def _arriving(session: Session, vin: str) -> bool:
     return bool(isinstance(latest, dict) and latest.get(vin))
 
 
+def unfinished(session: Session) -> bool:
+    """No car has sent anything yet: the app opens on the checklist, so a phone
+    put away after the sign-in comes back to the step that is left."""
+    if not state.active_token(session):
+        return True
+    vin = state.active_vin(session) or ""
+    return not (vin and _arriving(session, vin))
+
+
 @router.get("/api/setup/status")
 def setup_status(session: Session = Depends(get_session)) -> dict:
     domain = (get_settings().tesla_partner_domain or "").strip().lower()
@@ -102,6 +116,8 @@ def setup_connect() -> JSONResponse:
     """Ask the box to send the car its settings again, now."""
     if not enabled():
         return JSONResponse({"ok": False}, status_code=404)
+    _asking_since.clear()
+    _paired.clear()
     try:
         (_state_dir() / "connect.request").write_text(str(int(time.time())))
     except OSError:
@@ -118,6 +134,9 @@ def sign_in_failed(path: str, detail: object) -> RedirectResponse | None:
 
 @router.get("/setup")
 def setup_page() -> HTMLResponse:
+    # Someone is looking: ask Tesla often again.
+    _asking_since.clear()
+    _paired.clear()
     return HTMLResponse(PAGE, headers={"Cache-Control": "no-store"})
 
 
@@ -157,7 +176,7 @@ function draw(s){
   else if(c.state==='failed')add('bad','Connect the car',(c.text||'It did not work.')+' It is tried again by itself.',again);
   else if(c.state==='unpaired')add('bad','Connect the car',s.paired===true?'The car did not take the settings yet. This is tried again by itself.':'The car refused because the key is not approved yet. Approve it above, then:',again);
   else add('now','Connect the car','Being done for you, within a minute or two.');
-  add(s.arriving?'done':(c.state==='sent'?'now':'later'),'First data from the car',s.arriving?'All set. Your next drive shows up by itself.':(c.state==='sent'?'Unlock the car or open the Tesla app to wake it. It can take a few minutes.':'Comes by itself.'),s.ready?'<a class="btn" href="/">Open EV Analyzer</a>':(c.state==='sent'?again:''));
+  add(s.arriving?'done':(c.state==='sent'?'now':'later'),'First data from the car',s.arriving?'All set. Your next drive shows up by itself.':(c.state==='sent'?'Unlock the car or open the Tesla app to wake it. It can take a few minutes.':'Comes by itself.'),s.ready?'<a class="btn" href="/">Open EV Analyzer</a>'+again.replace('Try again now','Send the car its settings again'):(c.state==='sent'?again:''));
   const html=st.map(([k,t,x,h],i)=>'<li class="'+k+'"><i class="n" style="font-style:normal">'+(k==='done'?'✓':k==='bad'?'!':i+1)+'</i><div><b>'+E(t)+'</b><span>'+E(x)+'</span>'+(h?'<div>'+h+'</div>':'')+'</div></li>').join('');
   if(html===last)return;last=html;
   document.getElementById('steps').innerHTML=html;
