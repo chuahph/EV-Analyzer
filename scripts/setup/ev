@@ -72,8 +72,8 @@ connect() {
   n=$(( $(cat "$tries_f" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$tries_f"
   # 2, 4, 6 ... up to 30 minutes apart.
   echo $(( $(date +%s) + 60 * (n * 2 < 30 ? n * 2 : 30) )) > "$next_f"
-  if grep -q '412' "$log"; then note unpaired "The car has not approved the key yet"
-  else note failed "$(grep -a 'ERROR:' "$log" | tail -1 | sed 's/\x1b\[[0-9;]*m//g; s/^ERROR: //' | cut -c1-200)"; fi
+  if grep -aqE 'ERROR: (412|missing_key):' "$log"; then note unpaired "The car has not approved the key yet"
+  else note failed "$(grep -a 'ERROR:' "$log" | tail -1 | sed 's/\x1b\[[0-9;]*m//g; s/^ERROR: //; s/^[a-z_]*: //; s/^the /The /' | cut -c1-200)"; fi
 }
 
 update() {

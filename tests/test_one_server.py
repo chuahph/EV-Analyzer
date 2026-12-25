@@ -135,3 +135,12 @@ def test_the_guides_agree_on_the_setup_line_and_its_examples():
                   "Tesla Client Secret (hidden as you paste)",
                   "Make up a passcode for your app (6 or more)"):
             assert q in text and q in cloud
+
+
+def test_a_car_tesla_skipped_is_not_taken_as_connected():
+    """Tesla answers 200 and names a car it left out under skipped_vehicles."""
+    s = (ROOT / "scripts/telemetry/02-configure-vehicle.sh").read_text()
+    sent = s.index("skipped_vehicles? //")
+    assert s.index("fields sent:") < sent < s.index('say "Checking whether the car has it yet"')
+    for reason in ("missing_key", "max_configs", "unsupported_firmware", "unsupported_hardware"):
+        assert f'die "{reason}: ' in s

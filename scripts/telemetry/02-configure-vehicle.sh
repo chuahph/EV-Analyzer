@@ -444,6 +444,22 @@ jq . "$WORK/resp.json" 2>/dev/null || cat "$WORK/resp.json"
 [ -n "$DROPPED" ] && echo "  fields this car rejected:$DROPPED"
 echo "  fields sent: $(jq '.config.fields | length' "$WORK/config.json")"
 
+# Tesla answers 200 and still leaves a car out, naming it under
+# skipped_vehicles with the reason. Read as accepted, that said "done" for a
+# car that had been told nothing.
+SKIPPED=$(jq -r '((.response? // .) | .skipped_vehicles? // {}) | if type=="object"
+                 then [to_entries[] | select((.value | length) > 0) | .key] | join(" ") else "" end' \
+            "$WORK/resp.json" 2>/dev/null) || SKIPPED=""
+case " $SKIPPED " in
+  "  ") ;;
+  *" missing_key "*) die "missing_key: the car has not approved this app's key yet. Approve it at
+  https://tesla.com/_ak/${APP_URL#https://} on the phone with the Tesla app" ;;
+  *" max_configs "*|*" limit_reached "*) die "max_configs: the car already sends to as many apps as it can (3). Remove one you do not use, in that app or in the Tesla app under third-party access" ;;
+  *" unsupported_firmware "*) die "unsupported_firmware: the car's software is too old for this. Update the car first" ;;
+  *" unsupported_hardware "*) die "unsupported_hardware: this car cannot send live data (older Model S and X)" ;;
+  *) die "Tesla left the car out: $SKIPPED" ;;
+esac
+
 # Accepted is not the same as applied. Tesla stores the configuration and
 # delivers it when the car next connects, so a config sent to a sleeping or
 # out-of-coverage car reports success here and reaches the vehicle hours
