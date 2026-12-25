@@ -310,7 +310,7 @@ function spotAutoToggle() {
   const rows = log.slice().reverse().map(([t, m]) =>
     `${new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" })}  ${h(m)}`).join("\n");
   return `<label class="spot-auto-set"><input type="checkbox" data-spot-autoset ${spotAutoOn() ? "checked" : ""}>
-    <span><b>Auto Spot</b>: with the Live page open, take the photo by itself 3 s after you park in P, or once the car stops when its signal is gone (the phone's back camera, through the windscreen)</span></label>
+    <span><b>Auto Spot</b>: with the Live page open, take the photo by itself 3 s after you park in P, or once it has stood parked 20 s (sooner if you lift the phone) when its signal is gone (the phone's back camera, through the windscreen)</span></label>
     ${spotLocAsk()}
     <details class="spot-log"><summary>Auto Spot log (newest first)</summary><pre>${rows || "Nothing yet."}</pre></details>
     <p class="modal-hint spot-ver">${spotVersionLine()}</p>`;
@@ -482,6 +482,7 @@ async function spotFlush() {
   spotFlushing = false;
 }
 window.addEventListener("online", () => spotFlush());
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && spotAuto.run && spotAuto.run.leave) spotAuto.run.leave(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") spotFlush(); });
 setInterval(() => spotFlush(), 30000);
 setTimeout(() => spotFlush(), 5000);
@@ -709,6 +710,8 @@ function spotAutoTick(L) {
     // The no-signal camera also stops once the car is heard again in a
     // driving gear, moving or not: it was a gap in the signal, not a park.
     if (spotAuto.run.still && heard && gear && gear !== "P") spotAutoStop(`Cancelled: car heard again in ${gear}`);
+    // Heard saying Park since the camera opened: parked, no need to wait on.
+    else if (spotAuto.run.still && heard && saidP && spotAuto.run.now) spotAuto.run.now("the car said Park");
     else if (spotAuto.run.manual ? heard && moving : gear && gear !== "P") spotAutoStop("Cancelled: car in " + (gear || "motion"));
     return;
   }
@@ -829,15 +832,6 @@ function spotNearPlace(lat, lon) {
 setInterval(() => {
   try {
     if (STATIC_MODE) return;
-    // A camera run that never finished (it is never meant to pass 3 min:
-    // the still watch gives up at 2): ended, so it cannot hold Auto Spot off
-    // for the rest of the visit without a word.
-    if (spotAuto.run) {
-      spotStatus(null);   // the camera box says it
-      if (spotAuto.run.at && Date.now() - spotAuto.run.at > 180000) spotAutoStop("Camera run stuck over 3 min: ended");
-      return;
-    }
-    spotLocEarly();
     // Silence counts only while the Live page has been on screen to hear the
     // car: another tab, another app or the phone upright stops the stream
     // (or this timer), and the old reading then looks like lost signal.
@@ -845,6 +839,15 @@ setInterval(() => {
     if (!seen || t - (spotAuto.tickAt || 0) > 6000) spotAuto.viewSince = t;
     spotAuto.tickAt = t;
     if (!seen) spotAuto.pSince = 0;
+    // A camera run that never finished (the still watch gives up on its own
+    // well before this): ended, so it cannot hold Auto Spot off
+    // for the rest of the visit without a word.
+    if (spotAuto.run) {
+      spotStatus(null);   // the camera box says it
+      if (spotAuto.run.at && Date.now() - spotAuto.run.at > SPOT_STILL_GIVEUP_MS + 60000) spotAutoStop("Camera run stuck: ended");
+      return;
+    }
+    spotLocEarly();
     const L = glLiveState.data, nw = (L && L.now) || {};
     if (nw.age_sec == null || !glLiveState.recvAt) { spotStatus(null); return; }
     const viewed = (t - spotAuto.viewSince) / 1000;
@@ -867,6 +870,14 @@ setInterval(() => {
       if (!spotMounted()) return why("phone upright (not in its mount)");
       spotLastAuto({ ...la, followed: true });
       spotLog(`no signal ${Math.round(quiet)} s within ${Math.round((Date.now() - la.at) / 60000)} min of a P photo: camera on, new photo only if the view differs`);
+      spotAutoRun("still", la.thumb);
+      return;
+    }
+    if (la && la.via === "still" && !la.followed && !spotAuto.armed && !saidP && la.thumb
+      && t - la.at >= SPOT_RECHECK_MS && t - la.at <= SPOT_SHORT_MS && quiet >= SPOT_QUIET_S
+      && (t - quiet * 1000) < la.at && viewed * 1000 >= t - la.at && spotAutoOn() && seen) {
+      spotLastAuto({ ...la, followed: true });
+      spotLog("a minute after the no-signal photo: looking once more, new photo only if the view differs");
       spotAutoRun("still", la.thumb);
       return;
     }
@@ -954,9 +965,9 @@ setInterval(() => {
       sky = `, phone GPS ${g.acc ? "weak ±" + g.acc + " m" : "lost"} (under a roof)`;
     }
     spotAuto.lastWhy = null;
-    spotLog(`no signal ${Math.round(quiet)} s, last ${Math.round(v)} km/h ${nw.shift || "?"}${near ? " near " + near : ""}${phoneOff ? ", phone offline too" : sky}: camera on, photo once it stops`);
+    spotLog(`no signal ${Math.round(quiet)} s, last ${Math.round(v)} km/h ${nw.shift || "?"}${near ? " near " + near : ""}${phoneOff ? ", phone offline too" : sky}: camera on, photo once parked`);
     spotAuto.armed = false;
-    spotStatus("camera on: photo once the car stops");
+    spotStatus("camera on: photo once parked");
     spotAutoRun("still");
   } catch (e) {
     // Never in the way of the live page, but said: a silent failure here
@@ -985,7 +996,8 @@ async function spotAutoRun(retake, notView) {
   spotAuto.lastRunAt = Date.now();
   box.className = "on";
   box.innerHTML = `<video playsinline muted autoplay></video>
-    <div class="spa-bar"><b>📷 Auto Spot</b><span class="spa-msg">${still ? "No signal from the car · photo once it stops" : "Starting camera…"}</span>
+    <div class="spa-bar"><b>📷 Auto Spot</b><span class="spa-msg">${still ? "No signal from the car · photo once parked" : "Starting camera…"}</span>
+    ${still ? '<button type="button" data-spa="now">Take now</button>' : ""}
     <button type="button" data-spa="cancel">Cancel</button></div>`;
   run.at = Date.now();
   try {
@@ -1024,7 +1036,14 @@ async function spotAutoRun(retake, notView) {
 // The last seconds of frames are kept: the phone lifted out of its mount
 // (stopped, leaving) saves the frame from before it was lifted, the bay;
 // never still within SPOT_STILL_GIVEUP_MS, the photo is taken anyway.
-const SPOT_STILL_MS = 3000, SPOT_STILL_GIVEUP_MS = 120000, SPOT_STILL_MATCH = 0.95;
+// 20 s, not 3 (25 Dec: taken at a stop on the way in): a barrier, a ramp or a
+// queue stands still for 3 s as well. Leaving sooner loses nothing: the phone
+// lifted out, the app left or the car's own P takes it at once. Looking for a
+// bay can take minutes, so it is given 10 before a photo is taken anyway.
+const SPOT_STOP_MS = 3000, SPOT_STILL_MS = 20000, SPOT_STILL_GIVEUP_MS = 600000, SPOT_STILL_MATCH = 0.95;
+// Looked at once more this long after a no-signal photo: a queue longer than
+// 20 s and then driven on shows another view, and that photo replaces it.
+const SPOT_RECHECK_MS = 60000;
 // Waits for the camera to settle, then takes the photo (spotAutoSnap).
 function spotFocusWatch(run, v, msg) {
   // Ask for continuous focus where the camera lets a page choose; ignored
@@ -1113,6 +1132,16 @@ function spotStillWatch(run, v, msg) {
     spotLog(why);
     spotAutoSnap(run, v, src === v ? null : src);
   };
+  const stoppedFor = () => (stillSince ? Date.now() - stillSince : 0);
+  // Taken now: tapped, or the car said Park.
+  run.now = (why) => { if (!run.saved && v.videoWidth) { clearTimeout(run.timer); finish(v, `${why}: photo taken`); } };
+  // The app left (phone locked, another app) with the car standing: parked and
+  // going. The last frame, as the camera stops with the page.
+  run.leave = () => {
+    if (run.saved || stoppedFor() < SPOT_STOP_MS || !kept.length) return;
+    clearTimeout(run.timer);
+    finish(kept[kept.length - 1].canvas, `app left ${Math.round(stoppedFor() / 1000)} s after stopping: photo from then`);
+  };
   const look = () => {
     if (spotAuto.run !== run) return;
     const vis = best === -Infinity ? "-" : best.toFixed(2);
@@ -1125,8 +1154,8 @@ function spotStillWatch(run, v, msg) {
       return;
     }
     if (Date.now() - t0 > SPOT_STILL_GIVEUP_MS) {
-      if (v.videoWidth) { finish(v, `view never still in 2 min (best match ${vis}, still is ${SPOT_STILL_MATCH} or more): photo taken anyway`); return; }
-      spotAutoStop("Camera gave no picture in 2 min: no photo. Tap 📷 Spot.", 5000);
+      if (v.videoWidth) { finish(v, `never parked in ${SPOT_STILL_GIVEUP_MS / 60000} min (best match ${vis}, still is ${SPOT_STILL_MATCH} or more): photo taken anyway`); return; }
+      spotAutoStop("Camera gave no picture: no photo. Tap 📷 Spot.", 5000);
       return;
     }
     if (v.videoWidth) {
@@ -1138,9 +1167,12 @@ function spotStillWatch(run, v, msg) {
         if (d >= SPOT_STILL_MATCH) {
           if (!stillSince) stillSince = Date.now();
           const left = Math.ceil((SPOT_STILL_MS - (Date.now() - stillSince)) / 1000);
-          msg.textContent = left > 0 ? `Stopped · photo in ${left}…` : "Stopped";
-          if (Date.now() - stillSince >= SPOT_STILL_MS) { finish(v, `view still for 3 s (match ${d.toFixed(2)})`); return; }
-        } else { stillSince = 0; msg.textContent = "No signal from the car · photo once it stops"; }
+          msg.textContent = left > 0 ? `Stopped · photo in ${left}… or when you lift the phone` : "Stopped";
+          if (Date.now() - stillSince >= SPOT_STILL_MS) { finish(v, `view still for ${SPOT_STILL_MS / 1000} s (match ${d.toFixed(2)})`); return; }
+        } else {
+          if (stoppedFor() >= SPOT_STOP_MS) spotLog(`stopped ${Math.round(stoppedFor() / 1000)} s, then moved on: not parked, no photo yet`);
+          stillSince = 0; msg.textContent = "No signal from the car · photo once parked";
+        }
       }
       prev = cur;
     }
@@ -1243,6 +1275,7 @@ document.addEventListener("click", async (e) => {
   const spa = e.target.closest("[data-spa]");
   if (spa) {
     const what = spa.dataset.spa, run = spotAuto.run;
+    if (what === "now") { if (run && run.now) run.now("tapped"); return; }
     if (what === "go") { spotAutoStop(); spotAutoRun(true); return; }
     if ((what === "retake" || what === "delete") && run && run.qid != null) {
       try { await spotQ.del(run.qid); } catch (_) { /* gone already */ }
