@@ -1,6 +1,6 @@
 name: Deploy to Render
 
-# Pushes to the default branch trigger a Render deploy by calling that
+# Triggers a Render deploy by calling that
 # service's Deploy Hook directly, instead of relying on Render noticing the
 # push itself.
 #
@@ -32,10 +32,13 @@ name: Deploy to Render
 # fork or before setup. Leaving Render's own auto-deploy ON as well is fine:
 # a duplicate hook for a commit Render already built is a no-op deploy.
 
+# By hand only since 26 Dec 2026: the app runs on its own server now, which fetches
+# new versions itself every night, and a suspended Render service made every push
+# end in a "Run failed" email. Back on Render? Put this under "on:" again:
+#   push:
+#     branches: [main]
 on:
-  push:
-    branches: [main]
-  workflow_dispatch: {}   # manual "Run workflow" button, e.g. to redeploy unchanged code
+  workflow_dispatch: {}
 
 # One deploy at a time. Not cancel-in-progress: once the hook has been POSTed
 # the build is Render's, and cancelling this workflow wouldn't stop it — so

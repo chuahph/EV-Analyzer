@@ -47,7 +47,7 @@ CHARTS = [
         "The car sends a reading only when something changes. Parked and asleep, it sends nothing.",
         step("<b>The car sends</b> speed, distance, battery energy, gear, doors, place and more, "
              "from every second to every few minutes while they change",
-             "<b>The receiver</b> on your server accepts only a connection that proves it is a Tesla"),
+             "<b>The receiver</b> on your Google VM accepts only a connection that proves it is a Tesla"),
         '<li class="two"><div><b>Fast lane</b>About every second, kept in memory only. '
         'Feeds the Live page.</div><div><b>Stored lane</b>A batch every 5 seconds. '
         'Feeds trips, charges and alerts.</div></li>',
@@ -155,9 +155,10 @@ CHARTS = [
         ask("Battery at your low limit, or Sentry over its share?", "Alert once; the battery one is ready again 5 points higher"),
         ask("Has the car's data stopped when it should not?", "Alert: the 30-minute check found it"),
         end("Nothing to say"))),
-    ("server", "Your server", chart(
-        "server", "How the server looks after itself",
-        "All of this runs without you, on the one-server setup.",
+    ("server", "Your server (VM)", chart(
+        "server", "How your server, the Google VM, looks after itself",
+        "The VM is a small computer at Google that is always on. It runs the receiver, the app, the database and "
+        "the web server, and does all of this without you.",
         step("<b>Every 30 minutes</b> a check closes trips the car went quiet on and looks at the data stream",
              "<b>Every night</b> the trips are copied, and the last 7 copies are kept on the server"),
         ask("Is there a new version tonight?", "It is built first, then swapped in. The app shows 502 for a few minutes. "
@@ -170,7 +171,7 @@ OVERVIEW = """<figure><svg viewBox="0 0 360 424" role="img" aria-label="The car 
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="var(--line2)"/></marker></defs>
 <g font-size="13" text-anchor="middle" fill="var(--ink)">
 <rect x="8" y="8" width="232" height="50" rx="10" fill="var(--car)"/><text x="124" y="30" font-weight="700" fill="#fff">Your car</text><text x="124" y="47" fill="#fff">sends when something changes</text>
-<rect x="8" y="104" width="232" height="224" rx="14" fill="var(--band)" stroke="var(--line)"/><text x="20" y="124" font-weight="700" text-anchor="start">Your server</text>
+<rect x="8" y="104" width="232" height="224" rx="14" fill="var(--band)" stroke="var(--line)"/><text x="20" y="124" font-weight="700" text-anchor="start">Your Google VM</text>
 <rect x="24" y="134" width="200" height="44" rx="8" fill="var(--box)" stroke="var(--line)"/><text x="124" y="153" font-weight="600">Receiver</text><text x="124" y="169" fill="var(--soft)">checks it is a Tesla</text>
 <rect x="24" y="204" width="200" height="44" rx="8" fill="var(--box)" stroke="var(--line)"/><text x="124" y="223" font-weight="600">EV Analyzer</text><text x="124" y="239" fill="var(--soft)">trips, charges, cost, alerts</text>
 <rect x="24" y="274" width="200" height="44" rx="8" fill="var(--box)" stroke="var(--line)"/><text x="124" y="293" font-weight="600">Your database</text><text x="124" y="309" fill="var(--soft)">copied every night</text>
@@ -178,7 +179,7 @@ OVERVIEW = """<figure><svg viewBox="0 0 360 424" role="img" aria-label="The car 
 <rect x="268" y="200" width="84" height="52" rx="8" fill="none" stroke="var(--line2)" stroke-dasharray="4 3"/><text x="310" y="222" font-weight="600">Tesla</text><text x="310" y="239" fill="var(--soft)">account</text></g>
 <g stroke="var(--line2)" stroke-width="2" fill="none" marker-end="url(#a)"><path d="M160 58V130"/><path d="M124 178V200"/><path d="M124 248V270" marker-start="url(#a)"/><path d="M224 236H250V392H228"/><path d="M224 218H264" marker-start="url(#a)"/></g>
 <g font-size="12" fill="var(--soft)"><text x="170" y="84">over a secure line</text><text x="132" y="195">live + batches</text><text x="258" y="272">sign-in, and a</text><text x="258" y="287">30-min check</text><text x="258" y="350">live, every</text><text x="258" y="365">second</text></g>
-</svg><figcaption>Everything between the car and your phone runs on one server that is yours.</figcaption></figure>"""
+</svg><figcaption>Everything between the car and your phone runs on one server that is yours: a small VM (virtual machine) at Google Cloud.</figcaption></figure>"""
 
 # How the accounts, names and keys hang together on the one-server setup.
 LINKS = """<section class="wide" id="links"><h2>What belongs to what</h2>
@@ -187,7 +188,7 @@ LINKS = """<section class="wide" id="links"><h2>What belongs to what</h2>
 <g font-size="12.5" text-anchor="middle" fill="var(--ink)">
 <rect x="8" y="8" width="164" height="50" rx="9" fill="var(--box)" stroke="var(--line)"/><text x="90" y="29" font-weight="700">GitHub</text><text x="90" y="46" fill="var(--soft)">the app's code</text>
 <rect x="188" y="8" width="164" height="50" rx="9" fill="var(--box)" stroke="var(--line)"/><text x="270" y="29" font-weight="700">Cloudflare</text><text x="270" y="46" fill="var(--soft)">your web name</text>
-<rect x="8" y="118" width="344" height="198" rx="14" fill="var(--bg)" stroke="var(--line2)" stroke-width="1.5"/><text x="20" y="139" text-anchor="start" font-weight="700">Google Cloud: your server</text>
+<rect x="8" y="118" width="344" height="198" rx="14" fill="var(--bg)" stroke="var(--line2)" stroke-width="1.5"/><text x="20" y="139" text-anchor="start" font-weight="700">Google VM: your server</text>
 <rect x="20" y="150" width="156" height="46" rx="8" fill="var(--band)"/><text x="98" y="169" font-weight="600">EV Analyzer</text><text x="98" y="186" fill="var(--soft)">and your trips</text>
 <rect x="184" y="150" width="156" height="46" rx="8" fill="var(--band)"/><text x="262" y="169" font-weight="600">Receiver</text><text x="262" y="186" fill="var(--soft)">takes the car's data</text>
 <rect x="20" y="204" width="156" height="46" rx="8" fill="var(--ask)" stroke="var(--askl)" stroke-width="1.5"/><text x="98" y="223" font-weight="700">Private key</text><text x="98" y="240">never leaves here</text>
@@ -201,7 +202,7 @@ LINKS = """<section class="wide" id="links"><h2>What belongs to what</h2>
 </svg><figcaption>Blue marks the key: the private half stays on the server, the public half goes into the car.</figcaption></figure>
 <div><table class="stack"><thead><tr><th>Part</th><th>What it does</th><th>If it is lost</th></tr></thead><tbody>
 <tr><td>Web name</td><td>The address of the app, and with <b>telemetry.</b> in front, of the receiver. Tesla ties the key to it</td><td>Let it lapse and the setup must be done again. Keep renewal on</td></tr>
-<tr><td>Google server</td><td>Holds the app, your trips and the private key</td><td>Trips are only as safe as your last <b>Export all data</b></td></tr>
+<tr><td>Google VM (your server)</td><td>Holds the app, your trips and the private key</td><td>Trips are only as safe as your last <b>Export all data</b></td></tr>
 <tr><td>Key pair</td><td>Private half signs the car's settings. Public half is shown at your web name for Tesla, and stored in the car</td><td>A new pair is made, and you approve it in the Tesla app again</td></tr>
 <tr><td>Tesla developer app</td><td>Its Client ID and Secret let your app sign in to your Tesla account</td><td>Make a new one and enter its codes</td></tr>
 <tr><td>Certificate</td><td>Proves to the car and your phone that they reached the right server</td><td>Made again by itself</td></tr>

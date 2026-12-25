@@ -768,7 +768,9 @@ losing access to the repo, or the free plan's monthly build allowance running
 out.
 
 `.github/workflows/deploy-render.yml` removes that uncertainty by calling the
-service's **Deploy Hook** itself on every push to `main`. To enable it, add one
+service's **Deploy Hook** itself. It runs by hand only since December 2026 (one-server
+installs fetch new versions themselves); put `push: branches: [main]` back under its
+`on:` to run it on every push. To enable it, add one
 repository secret (Settings → Secrets and variables → Actions → New repository
 secret):
 
