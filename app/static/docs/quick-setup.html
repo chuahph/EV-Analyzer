@@ -47,6 +47,13 @@
     .road { grid-template-columns: 1fr 1fr; }
     body { font-size: 15px; }
   }
+  .ex { border: 1px dashed #9fb3c4; border-radius: 8px; background: #fbfdff; padding: 8px 10px; margin: 8px 0; break-inside: avoid; }
+  .ex > b:first-child { display: block; font-size: 9.5pt; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+  .ex table { margin: 0; font-size: 9.5pt; background: #fff; }
+  .ex th, .ex td { padding: 4px 7px; overflow-wrap: anywhere; }
+  .ex pre { margin: 0; font-size: 8.8pt; line-height: 1.6; }
+  .ex pre b { color: #67e8f9; font-weight: 600; } .ex pre i { color: #9fb0c0; }
+  .url { display: inline-block; border: 1px solid var(--line); border-radius: 20px; padding: 3px 12px; background: #fff; font-family: Menlo, Consolas, monospace; font-size: 9.5pt; }
 </style>
 </head>
 <body>
@@ -68,11 +75,13 @@
 </ul>
 
 <table>
-  <tr><th style="width:42%">Write down as you go. Keep it private</th><th>Yours</th></tr>
-  <tr><td>Your web name, e.g. my-ev.xyz (step 1)</td><td class="blank"></td></tr>
-  <tr><td>Tesla Client ID and Client Secret (step 2)</td><td class="blank"></td></tr>
-  <tr><td>App passcode, your choice (step 3)</td><td class="blank"></td></tr>
+  <tr><th style="width:26%">Write down as you go</th><th style="width:37%">Example</th><th>Yours. Keep it private</th></tr>
+  <tr><td>Web name (step 1)</td><td>my-ev.xyz</td><td class="blank"></td></tr>
+  <tr><td>Tesla Client ID (step 2)</td><td style="overflow-wrap:anywhere">1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d</td><td class="blank"></td></tr>
+  <tr><td>Tesla Client Secret (step 2)</td><td style="overflow-wrap:anywhere">ta-secret.AbCd1234EfGh5678</td><td class="blank"></td></tr>
+  <tr><td>App passcode (step 3)</td><td>BlueCar-2468</td><td class="blank"></td></tr>
 </table>
+<p class="small">The examples are made up. Use your own web name, codes and passcode.</p>
 
 <div class="card">
   <h3><span class="num">1</span> Buy a web name</h3>
@@ -81,7 +90,7 @@
     <li>Go to <b>dash.cloudflare.com</b> and sign up.</li>
     <li><b>Domain Registration → Register Domains</b>. Search a name ending in <b>.xyz</b> and buy it.</li>
   </ol>
-  <p class="small">Below, <b>my-ev.xyz</b> stands for your web name.</p>
+  <div class="ex"><b>Example</b>Search for <span class="mono">my-ev.xyz</span>. If it is taken, try another, like <span class="mono">my-ev88.xyz</span>. Below, <b>my-ev.xyz</b> stands for the name you bought: put yours in its place every time.</div>
 </div>
 
 <div class="card">
@@ -89,14 +98,10 @@
   <p class="meta">10 minutes · free</p>
   <ol>
     <li>Go to <b>developer.tesla.com</b>, sign in with your normal Tesla login and <b>create a new app</b>.</li>
-    <li>Enter these, with your own web name:
-      <ul>
-        <li>Allowed Origin: <span class="mono">https://my-ev.xyz</span></li>
-        <li>Redirect URI: <span class="mono">https://my-ev.xyz/api/link/oauth/callback</span></li>
-      </ul></li>
-    <li>Permissions: tick <b>Vehicle Information</b>, <b>Vehicle Location</b> and <b>Vehicle Commands</b>.</li>
-    <li>Write down the <b>Client ID</b> and <b>Client Secret</b>.</li>
+    <li>Fill in the form as in the example, with your own web name. Tesla may word a field a little differently.</li>
+    <li>Write down the <b>Client ID</b> and <b>Client Secret</b> it gives you.</li>
   </ol>
+  <div class="ex"><b>Example: the form, filled in</b><table><tr><th>Field</th><th>Example</th></tr><tr><td>Application name</td><td>My EV Analyzer</td></tr><tr><td>Description</td><td>My own dashboard for my own car</td></tr><tr><td>Purpose of use</td><td>Personal use. Records my drives and charging.</td></tr><tr><td>Allowed Origin</td><td>https://my-ev.xyz</td></tr><tr><td>Redirect URI</td><td>https://my-ev.xyz/api/link/oauth/callback</td></tr><tr><td>Vehicle Information</td><td>☑ tick</td></tr><tr><td>Vehicle Location</td><td>☑ tick</td></tr><tr><td>Vehicle Commands</td><td>☑ tick</td></tr><tr><td>Everything else</td><td>☐ leave off</td></tr></table></div>
 </div>
 
 <div class="card">
@@ -107,8 +112,13 @@
     <li>Open <b>shell.cloud.google.com</b>. A black window opens.</li>
     <li>Paste this line and press Enter. If Google asks to <b>Authorize</b>, accept.
 <pre>bash &lt;(curl -sL https://chuahph.github.io/EV-Analyzer/setup)</pre></li>
-    <li>Answer four questions: your web name, the Client ID, the Client Secret, and a passcode you make up. The secret stays hidden as you paste it.</li>
+    <li>Answer four questions. Press Enter after each.</li>
   </ol>
+  <div class="ex"><b>Example: your answers are in blue</b><pre>1 of 5  Four questions
+Your web name, e.g. my-ev.xyz: <b>my-ev.xyz</b>
+Tesla Client ID: <b>1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d</b>
+Tesla Client Secret (hidden as you paste): <i>nothing shows: that is normal, press Enter</i>
+Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
   <p class="small">If anything stops, read the red line, fix it, and paste the same line again. It remembers your answers and carries on.</p>
 </div>
 
@@ -116,19 +126,19 @@
   <h3><span class="num">4</span> Point your web name at the server</h3>
   <p class="meta">2 minutes, then about 10 minutes of waiting</p>
   <ol>
-    <li>The black window shows <b>two records</b>. In Cloudflare open your web name → <b>DNS → Records → Add record</b> and add both:
-      type <b>A</b>, name <b>@</b>, and type <b>A</b>, name <b>telemetry</b>, each with the address it shows.</li>
-    <li>For both, turn the <b>orange cloud off</b> so it is grey ("DNS only").</li>
+    <li>The black window shows an <b>address</b>, a number like 203.0.113.25. In Cloudflare open your web name → <b>DNS → Records → Add record</b>.</li>
+    <li>Add the two records in the example, with <b>your</b> address. Turn the <b>orange cloud off</b> on both, so it is grey ("DNS only").</li>
     <li>Leave the black window open. It carries on by itself until it says <b>Done</b>.</li>
   </ol>
+  <div class="ex"><b>Example: the two records</b><table><tr><th>Field</th><th>First record</th><th>Second record</th></tr><tr><td>Type</td><td>A</td><td>A</td></tr><tr><td>Name</td><td>@</td><td>telemetry</td></tr><tr><td>IPv4 address</td><td>203.0.113.25</td><td>203.0.113.25</td></tr><tr><td>Proxy status</td><td>off · grey cloud</td><td>off · grey cloud</td></tr><tr><td>TTL</td><td>Auto</td><td>Auto</td></tr></table></div>
 </div>
 
 <div class="card">
   <h3><span class="num">5</span> Connect your car</h3>
   <p class="meta">3 minutes · on your phone</p>
   <ol>
-    <li>Open <b>https://my-ev.xyz</b> in Safari and enter your passcode.</li>
-    <li>Follow the checklist: <b>Sign in with Tesla</b>, then <b>Approve in the Tesla app</b>. The rest happens by itself, and each line turns to ✓.</li>
+    <li>Open your web name in Safari, for example <span class="url">https://my-ev.xyz</span>, and enter your passcode (in the example, BlueCar-2468).</li>
+    <li>Follow the checklist: <b>Sign in with Tesla</b>, then <b>Approve in the Tesla app</b>. When Tesla asks what the app may see, allow everything. The rest happens by itself, and each line turns to ✓.</li>
     <li>Tap <b>Share → Add to Home Screen</b>. 🎉 Go for a drive.</li>
   </ol>
 </div>
@@ -147,6 +157,11 @@
   <tr><td>"First data from the car" takes long</td><td>Unlock the car or open the Tesla app to wake it, then tap <b>Try again now</b>.</td></tr>
   <tr><td>You closed the black window</td><td>Open shell.cloud.google.com and paste the same line again.</td></tr>
 </table>
+
+<div class="box tip">
+  <b class="t">Google map with live traffic (optional)</b>
+  The app has a free map already. For Google's, open the <b>Setup Guide</b> in your app and follow the <b>Google map</b> part. At the end, paste the line from step 3 with <span class="mono">map</span> after it.
+</div>
 
 <div class="box ok">
   <b class="t">It looks after itself</b>

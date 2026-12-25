@@ -36,13 +36,33 @@ ask() {
   done
 }
 
+# Afterwards, the same line with a word at the end: map, status or update.
+if [ -n "${1:-}" ]; then
+  [ -n "${PROJECT:-}" ] || die "There is no server of yours here yet. Paste the line without '$1' first."
+  on() { g compute ssh "$VM" --zone="$ZONE" --command "$1"; }
+  case "$1" in
+    map)
+      GOOGLE_MAPS_KEY="" GOOGLE_MAPS_MAP_ID=""
+      read -rp "Google Maps key (starts with AIza): " GOOGLE_MAPS_KEY
+      read -rp "Map ID (Enter to skip): " GOOGLE_MAPS_MAP_ID
+      GOOGLE_MAPS_KEY=$(tr -d '[:space:]' <<<"$GOOGLE_MAPS_KEY") GOOGLE_MAPS_MAP_ID=$(tr -d '[:space:]' <<<"$GOOGLE_MAPS_MAP_ID")
+      [[ "$GOOGLE_MAPS_KEY" =~ ^AIza[A-Za-z0-9_-]{20,}$ ]] || die "That does not look like a Google key. It starts with AIza."
+      [[ "$GOOGLE_MAPS_MAP_ID" =~ ^[A-Za-z0-9_-]*$ ]] || die "That does not look like a Map ID."
+      on "sudo ev set GOOGLE_MAPS_KEY=$GOOGLE_MAPS_KEY GOOGLE_MAPS_MAP_ID=$GOOGLE_MAPS_MAP_ID" ;;
+    status) on "sudo ev status" ;;
+    update) on "sudo ev update" ;;
+    *) die "Use map, status or update, or nothing to set up." ;;
+  esac
+  exit 0
+fi
+
 b "EV Analyzer setup"
 echo "Have ready: your web name, and the Client ID and Client Secret from developer.tesla.com."
 
 b "1 of 5  Four questions"
 ask DOMAIN "Your web name, e.g. my-ev.xyz" '^[a-z0-9-]+(\.[a-z0-9-]+)+$' "That does not look like a web name (like my-ev.xyz)."
 ask TESLA_CLIENT_ID "Tesla Client ID" '^[A-Za-z0-9-]{20,}$' "The Client ID is longer than that. Copy all of it."
-ask TESLA_CLIENT_SECRET "Tesla Client Secret (hidden as you paste)" '^[A-Za-z0-9._&!-]{12,}$' "The Client Secret is longer than that. Copy all of it." hidden
+ask TESLA_CLIENT_SECRET "Tesla Client Secret (hidden as you paste)" '^[[:graph:]]{12,}$' "The Client Secret is longer than that. Copy all of it." hidden
 ask APP_PASSCODE "Make up a passcode for your app (6 or more)" '^[^[:space:]]{6,}$' "Use 6 characters or more, no spaces."
 
 b "2 of 5  Your Google project"
@@ -101,6 +121,9 @@ In Cloudflare open your web name > DNS > Records, and add these two:
    Type   Name         IPv4 address       Cloud
    A      @            $IP      grey (DNS only)
    A      telemetry    $IP      grey (DNS only)
+
+  Example for the first: Add record > Type A > Name @ > IPv4 address $IP
+  > click the orange cloud so it turns grey > Save. Then the same for telemetry.
 
 Waiting for them. This goes on by itself; it can take a few minutes.
 EOF

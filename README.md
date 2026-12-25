@@ -51,7 +51,8 @@ bash <(curl -sL https://chuahph.github.io/EV-Analyzer/setup)
 the web server on it; `/setup` in the app walks through signing in and
 approving the key; `ev` on the server handles updates (nightly, going back if a
 new version does not start), backups and sending the car its settings. The
-steps are in [the quick guide](app/static/docs/quick-setup.html). To install
+steps are in [the quick guide](app/static/docs/quick-setup.html). Afterwards the same line with a word at the end does the upkeep: `map` (add a
+Google map key), `status`, `update`. To install
 from a fork: `EV_REPO=https://github.com/you/EV-Analyzer bash <(...)`.
 
 The longer way (the app on Render, the receiver on its own box) follows and
@@ -403,15 +404,18 @@ yet", or "Route unreadable"), as does `/api/live/route`.
 
 The key reaches the browser (that is how Google's maps work), which is why it
 is restricted to this site. Without a key, or if Google refuses it or cannot
-be reached, the map falls back to CARTO by itself.
+be reached, the map falls back to **Saver** by itself.
 
-Without Google the map is CARTO's, turned the same way (road ahead up, the car
-low in the view; its street names turn with it). Its tiles are CARTO's dark basemap (OpenStreetMap data), its sharp @2x tiles on a
-high-density screen, lifted in brightness so streets and names read in a car,
-loaded only when a map is on screen; the map takes no touches, so a swipe over it still changes the
-design. Leaflet is served from `app/static/vendor/`.
+Saver is the free map, on OpenStreetMap tiles (CARTO's dark ones if `CARTO_KEY`
+is set), turned the same way: road ahead up, the car low in the view. Tiles are
+loaded only when a map is on screen; a swipe over it still changes the design.
+Leaflet is served from `app/static/vendor/`.
 
 ### Setting it up
+
+> New set-ups should use the [quick setup](#quick-setup-one-server-one-paste): one
+> paste does all of this. What follows is the longer way, with the app on Render
+> and the receiver on its own box.
 
 Two scripts, plus one step only a human with a phone can do. Both are
 re-runnable: every step checks for its own result first, so a failure halfway

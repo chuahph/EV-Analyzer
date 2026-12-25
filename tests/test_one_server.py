@@ -118,3 +118,20 @@ def test_sqlite_file_uses_a_write_ahead_log(monkeypatch, tmp_path):
     monkeypatch.setattr(get_settings(), "database_url", f"sqlite:///{tmp_path}/t.db")
     with database._make_engine().connect() as c:
         assert c.exec_driver_sql("pragma journal_mode").scalar() == "wal"
+
+
+def test_the_guides_agree_on_the_setup_line_and_its_examples():
+    line = "bash &lt;(curl -sL https://chuahph.github.io/EV-Analyzer/setup)"
+    page = (ROOT / "app/static/docs/quick-setup.html").read_text()
+    guide = (ROOT / "app/static/index.html").read_text()
+    cloud = (ROOT / "scripts/setup/cloud.sh").read_text()
+    for text in (page, guide):
+        assert line in text
+        for example in ("https://my-ev.xyz/api/link/oauth/callback", "203.0.113.25",
+                        "BlueCar-2468", "telemetry"):
+            assert example in text
+        # The example shows the questions as the script really asks them.
+        for q in ("Your web name, e.g. my-ev.xyz", "Tesla Client ID",
+                  "Tesla Client Secret (hidden as you paste)",
+                  "Make up a passcode for your app (6 or more)"):
+            assert q in text and q in cloud

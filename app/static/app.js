@@ -9143,6 +9143,20 @@ function renderQuickNav() {
 function openModal(id) { document.getElementById(id).classList.remove("hidden"); }
 function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
 
+// The Setup Guide's lines to paste elsewhere.
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest && e.target.closest("[data-copy-line]");
+  if (!b) return;
+  const code = b.parentElement.querySelector("code");
+  let ok = false;
+  try { await navigator.clipboard.writeText(code.textContent); ok = true; } catch (_) {
+    // Not allowed here: selected, ready for the phone's own Copy.
+    const r = document.createRange(); r.selectNodeContents(code);
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  }
+  b.textContent = ok ? "Copied ✓" : "Selected";
+  setTimeout(() => { b.textContent = "Copy"; }, 2000);
+});
 // The app tour stops when the Setup Guide closes, however it was closed: a
 // hidden video would go on talking.
 new MutationObserver(() => {
@@ -9178,7 +9192,7 @@ document.getElementById("btn-import").addEventListener("click", () => {
   updateResetButton();
 });
 
-// Setup guide: step-by-step for a brand-new user (fork → Supabase → Render →
+// Setup guide: the one-server way, with the older one folded under it (fork → Supabase → Render →
 // Tesla dev app → relay VM → sign in & pair → stream → watchdog cron →
 // install). Pure static content, works offline.
 document.getElementById("btn-guide")?.addEventListener("click", () =>

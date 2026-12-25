@@ -228,12 +228,9 @@
       <button class="modal-close" data-close>×</button>
       <h2>🚀 First-time setup guide</h2>
       <p class="modal-sub">
-        How to run your own copy of EV Analyzer and connect your real EV — so it
-        logs every drive and charge automatically. Everything below is <strong>free</strong>
-        except a domain name (Step 5) — the optional Google map (Step 10) needs a billing
-        account but stays free with the cap it sets — and can be done entirely from your iPhone in about
-        <strong>an hour</strong>. You only do this once. <strong>Do the steps in
-        order</strong> — Step 5 must come before you first sign in (Step 6).
+        Get your own copy of EV Analyzer, connected to your car, so it logs every drive and
+        charge by itself. <strong>5 steps, about 25 minutes</strong>, only once. A computer is
+        easier for steps 1 to 4, then your phone.
       </p>
 
       <!-- The app tour: made-up data, loaded only when played. -->
@@ -241,38 +238,232 @@
         <strong>🎬 See what the app does (4 min)</strong>
         A tour of the main features, with voice and subtitles. It uses made-up data.
         <video id="tour-video" controls playsinline preload="none" width="1280" height="720"
-               poster="/static/docs/app-tour.jpg" src="/static/docs/app-tour.mp4"
+               poster="/static/docs/app-tour.jpg?v=2" src="/static/docs/app-tour.mp4?v=2"
                aria-label="EV Analyzer app tour"></video>
         <div class="guide-easy-links">
-          <a class="btn" href="/static/docs/app-tour.mp4" target="_blank" rel="noopener" download="EV Analyzer - App Tour.mp4">⬇ Video (9 MB)</a>
+          <a class="btn" href="/static/docs/app-tour.mp4?v=2" target="_blank" rel="noopener" download="EV Analyzer - App Tour.mp4">⬇ Video (9 MB)</a>
         </div>
       </div>
 
-      <!-- The one-server setup (scripts/setup): the short way for a new user
-           (app/static/docs/quick-setup.*; regenerate the PDF from the HTML). -->
-      <div class="guide-easy guide-quick">
-        <strong>🚀 New here? The quick way: 5 steps, about 25 minutes</strong>
-        One paste sets up your own server with everything on it.
-        <ol>
-          <li><b>Cloudflare</b>: buy a web name (~RM 10–20 a year)</li>
-          <li><b>Tesla Developer</b>: allow the app to read your car</li>
-          <li><b>Google Cloud</b>: paste one line, answer four questions</li>
-          <li><b>Cloudflare</b>: add the two records it shows you</li>
-          <li><b>Your phone</b>: sign in with Tesla and approve the key</li>
-        </ol>
-        <div class="guide-easy-links">
-          <a class="btn btn-accent" href="/static/docs/quick-setup.html" target="_blank" rel="noopener">🚀 Open quick guide</a>
-          <a class="btn" href="/static/docs/quick-setup.pdf" target="_blank" rel="noopener" download="EV Analyzer - Quick Setup.pdf">⬇ PDF</a>
-        </div>
-        <p class="small-note">New since 25 Dec 2026. Everything below is the longer way, with the app on
-          Render. Copies set up that way keep working as they are.</p>
+      <!-- The one-server setup (scripts/setup), the way for a new user. The same
+           steps as app/static/docs/quick-setup.html; change both, and
+           regenerate its PDF from the HTML. -->
+      <div class="guide-easy-links guide-quick">
+        <a class="btn btn-accent" href="/static/docs/quick-setup.html" target="_blank" rel="noopener">📖 Open as a page</a>
+        <a class="btn" href="/static/docs/quick-setup.pdf" target="_blank" rel="noopener" download="EV Analyzer - Quick Setup.pdf">⬇ PDF to share</a>
       </div>
+      <div class="guide-flow">
+        Your car <strong>streams</strong> each drive and charge → <strong>your own small server</strong>
+        (Google Cloud), which holds the app and your trips → you open it here.
+      </div>
+      <ol class="guide-steps">
+        <li>
+          <details>
+            <summary><span class="gs-num">1</span> 🌐 Buy a web name</summary>
+            <div class="gs-body">
+              <ol>
+                <li>Go to <strong>dash.cloudflare.com</strong> and sign up (free).</li>
+                <li><strong>Domain Registration → Register Domains</strong> → search a name ending in
+                  <code>.xyz</code> → buy it, about RM 10–20 a year.</li>
+              </ol>
+              <div class="gs-ex"><strong>Example</strong>Search for <code>my-ev.xyz</code>. If it is taken, try another, like <code>my-ev88.xyz</code>.</div>
+              <p>Below, <code>my-ev.xyz</code> stands for the name you bought: put yours in its place every time.
+                The examples are made up. Use your own web name, codes and passcode.</p>
+            </div>
+          </details>
+        </li>
+        <li>
+          <details>
+            <summary><span class="gs-num">2</span> 🔑 Ask Tesla for access</summary>
+            <div class="gs-body">
+              <ol>
+                <li>Go to <strong>developer.tesla.com</strong>, sign in with your normal Tesla login
+                  and create a new app.</li>
+                <li>Fill in the form as below, with your own web name. Tesla may word a field a little
+                  differently.</li>
+                <li>Write down the <strong>Client ID</strong> and <strong>Client Secret</strong> it gives you.</li>
+              </ol>
+              <div class="gs-ex"><strong>Example: the form, filled in</strong><table class="gs-table"><tr><th>Field</th><th>Example</th></tr><tr><td>Application name</td><td>My EV Analyzer</td></tr><tr><td>Description</td><td>My own dashboard for my own car</td></tr><tr><td>Purpose of use</td><td>Personal use. Records my drives and charging.</td></tr><tr><td>Allowed Origin</td><td>https://my-ev.xyz</td></tr><tr><td>Redirect URI</td><td>https://my-ev.xyz/api/link/oauth/callback</td></tr><tr><td>Vehicle Information</td><td>☑ tick</td></tr><tr><td>Vehicle Location</td><td>☑ tick</td></tr><tr><td>Vehicle Commands</td><td>☑ tick</td></tr><tr><td>Everything else</td><td>☐ leave off</td></tr></table></div>
+              <div class="gs-ex"><strong>Example: what Tesla gives you</strong>Client ID <code>1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d</code><br>Client Secret <code>ta-secret.AbCd1234EfGh5678</code></div>
+            </div>
+          </details>
+        </li>
+        <li>
+          <details>
+            <summary><span class="gs-num">3</span> 📋 Paste one line in Google Cloud</summary>
+            <div class="gs-body">
+              <ol>
+                <li>Go to <strong>console.cloud.google.com</strong>, sign in, accept the terms and add a
+                  card under <strong>Billing</strong>.</li>
+                <li>Open <strong>shell.cloud.google.com</strong>. A black window opens.</li>
+                <li>Paste this and press Enter. If Google asks to <strong>Authorize</strong>, accept.
+                  <span class="gs-paste"><code>bash &lt;(curl -sL https://chuahph.github.io/EV-Analyzer/setup)</code><button type="button" class="btn btn-mini" data-copy-line>Copy</button></span></li>
+                <li>Answer four questions. Press Enter after each.</li>
+              </ol>
+              <div class="gs-ex"><strong>Example: your answers are in blue</strong><pre class="gs-term">1 of 5  Four questions
+Your web name, e.g. my-ev.xyz: <b>my-ev.xyz</b>
+Tesla Client ID: <b>1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d</b>
+Tesla Client Secret (hidden as you paste): <i>nothing shows: that is normal, press Enter</i>
+Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
+              <p class="gs-note gs-note-info">🔁 <strong>If it stops</strong>, or you close the window: read the
+                red line, fix it, and paste the same line again. It remembers your answers and
+                carries on.</p>
+              <p class="gs-note">💳 <strong>Cost:</strong> the server is in Google's free range. Google may
+                charge about US$3.65 a month for its internet address. It emails you once a
+                month's cost reaches 1 in your currency.</p>
+            </div>
+          </details>
+        </li>
+        <li>
+          <details>
+            <summary><span class="gs-num">4</span> 📡 Point your web name at the server</summary>
+            <div class="gs-body">
+              <ol>
+                <li>The black window shows an <strong>address</strong>, a number like
+                  <code>203.0.113.25</code>. In Cloudflare open your web name → <strong>DNS → Records →
+                  Add record</strong>.</li>
+                <li>Add the two records below, with <strong>your</strong> address. Turn the <strong>orange
+                  cloud off</strong> on both, so it is grey ("DNS only").</li>
+                <li>Leave the black window open, about 10 minutes, until it says <strong>Done</strong>.</li>
+              </ol>
+              <div class="gs-ex"><strong>Example: the two records</strong><table class="gs-table"><tr><th>Field</th><th>First record</th><th>Second record</th></tr><tr><td>Type</td><td>A</td><td>A</td></tr><tr><td>Name</td><td>@</td><td>telemetry</td></tr><tr><td>IPv4 address</td><td>203.0.113.25</td><td>203.0.113.25</td></tr><tr><td>Proxy status</td><td>off · grey cloud</td><td>off · grey cloud</td></tr><tr><td>TTL</td><td>Auto</td><td>Auto</td></tr></table></div>
+            </div>
+          </details>
+        </li>
+        <li>
+          <details>
+            <summary><span class="gs-num">5</span> 🚗 Connect your car, on your phone</summary>
+            <div class="gs-body">
+              <ol>
+                <li>Open your web name in Safari, for example <code>https://my-ev.xyz</code>, and enter your
+                  passcode (in the example, <code>BlueCar-2468</code>).</li>
+                <li>Follow the checklist: <strong>Sign in with Tesla</strong>, then <strong>Approve in the
+                  Tesla app</strong>, near the car. When Tesla asks what the app may see, allow
+                  everything. The rest happens by itself; each line turns to ✓.</li>
+                <li>Tap <strong>Share → Add to Home Screen</strong>. Go for a drive.</li>
+              </ol>
+              <p class="gs-note gs-note-warn">⏳ <strong>Once, within 90 days:</strong> Google starts you on a
+                trial and switches the server off when it ends. Go to
+                <strong>console.cloud.google.com/billing</strong> and tap <strong>Upgrade</strong> (or
+                <strong>Activate full account</strong>). The free range stays free.</p>
+            </div>
+          </details>
+        </li>
+      </ol>
 
+      <p class="guide-tip">
+        🌙 <strong>It looks after itself.</strong> It updates at night, goes back to the old version if a
+        new one does not start, and keeps 7 daily copies of your trips on the server. For a copy
+        of your own, use <strong>Export all data</strong> now and then.
+      </p>
+
+      <h3 class="guide-h">Extra</h3>
+      <ol class="guide-steps">
+        <li>
+          <details>
+            <summary><span class="gs-num">+</span> 🗺️ Google map with live traffic (optional)</summary>
+            <div class="gs-body">
+              <p><strong>Why:</strong> the Live dashboard draws your car's own navigation — the
+                route, destination, arrival time, km to go and the battery % on arrival — on a
+                map. Without this step it uses the free <strong>Saver</strong> map (OpenStreetMap). With it, the map is
+                <strong>Google's</strong>, with <strong>live traffic</strong>, and with a Map ID it
+                <strong>turns with the car</strong> so the road ahead is always up, like the car's
+                screen. About 10 minutes, on a phone or computer.</p>
+              <p class="gs-note gs-note-info">📡 <strong>On Render, with a car server set up before November
+                2026:</strong> the car must send its navigation, so update the bridge and re-send the car's
+                configuration once, on the car server:<br>
+                <code>sudo curl -sL https://&lt;your-app&gt;/scripts/telemetry/bridge.py -o /opt/tesla-bridge/bridge.py &amp;&amp; sudo systemctl restart tesla-bridge</code><br>
+                <code>curl -sL https://&lt;your-app&gt;/car -o c.sh &amp;&amp; sudo bash c.sh</code><br>
+                Then <code>https://&lt;your-app&gt;/api/telemetry/config</code> should show
+                <code>"synced": true</code> and <code>RouteLine</code> under <code>intervals</code>.</p>
+              <p><strong>A · Turn on the Maps JavaScript API</strong></p>
+              <ol>
+                <li>Open <strong>console.cloud.google.com</strong> (the same Google account as
+                  your relay server is fine) and pick or create a project.</li>
+                <li><strong>APIs &amp; Services → Library</strong> → search
+                  <strong>Maps JavaScript API</strong> → <strong>Enable</strong>. Google asks for a
+                  billing account; a personal dashboard stays inside the free monthly allowance
+                  (see D). No other Maps API is needed — traffic comes with this one.</li>
+              </ol>
+              <p><strong>B · Create the key and lock it to your app</strong></p>
+              <ol>
+                <li><strong>APIs &amp; Services → Credentials → Create credentials → API
+                  key</strong>. Name it e.g. <code>EV Analyzer map</code>.</li>
+                <li><strong>API restrictions → Restrict key</strong> → tick only
+                  <strong>Maps JavaScript API</strong> (untick everything else in the list).</li>
+                <li><strong>Application restrictions → Websites</strong> → add
+                  <code>https://&lt;your-app&gt;/*</code> — your own address, e.g.
+                  <code>https://&lt;yourdomain&gt;/*</code>, and your <code>…onrender.com</code>
+                  address too if you use it. Keep the <code>/*</code> at the end. <strong>Create</strong>, and
+                  copy the key (it starts <code>AIza…</code>).</li>
+              </ol>
+              <p><strong>C · Create a Map ID (the map turns with the car)</strong></p>
+              <ol>
+                <li>Search the console for <strong>Map management</strong> (Google Maps Platform)
+                  → <strong>Create Map ID</strong>.</li>
+                <li>Name <code>EV Analyzer</code>, Map type <strong>JavaScript</strong>,
+                  <strong>Vector</strong>, tick <strong>Tilt</strong> and
+                  <strong>Rotation</strong> → <strong>Save</strong>, and copy the Map ID.</li>
+              </ol>
+              <p><strong>D · Cap the cost at zero</strong></p>
+              <ol>
+                <li>The map loads once each time you open the Live page, not every second.
+                  To make sure it never bills: <strong>Google Maps Platform → Quotas</strong>
+                  (or <strong>APIs &amp; Services → Maps JavaScript API → Quotas &amp; System
+                  Limits</strong>) → <strong>Map loads per day</strong> → edit → <code>300</code>
+                  → <strong>Submit</strong>. Past it, the map quietly switches to the free Saver
+                  map for the rest of the day. (On a phone, use <em>Request Desktop Website</em>
+                  if the edit button is hidden.)</li>
+                <li><strong>Billing → Budgets &amp; alerts → Create budget</strong> for your Maps
+                  project, a small amount (e.g. RM 5), email alerts on — so any charge emails you
+                  at once.</li>
+              </ol>
+              <p><strong>E · Give both to your app</strong></p>
+              <ol>
+                <li><strong>Set up with the 5 steps above:</strong> open
+                  <strong>shell.cloud.google.com</strong> and paste this. It asks for the key and the
+                  Map ID.
+                  <span class="gs-paste"><code>bash &lt;(curl -sL https://chuahph.github.io/EV-Analyzer/setup) map</code><button type="button" class="btn btn-mini" data-copy-line>Copy</button></span></li>
+                <li><strong>On Render:</strong> your service → <strong>Environment</strong> → add
+                  <code>GOOGLE_MAPS_KEY</code> = the <code>AIza…</code> key, and
+                  <code>GOOGLE_MAPS_MAP_ID</code> = the Map ID → <strong>Save Changes</strong>.</li>
+                <li>Check <code>https://&lt;your-app&gt;/api/map-config</code>: it should show your
+                  key, <code>"traffic": true</code> and <code>"heading_up": true</code>.</li>
+                <li>Open the dashboard, turn the phone sideways → <strong>Live</strong> → swipe to
+                  <strong>Map</strong> (or Cockpit, Round Mix, Dial). Pull down to refresh first.
+                  Google can take up to 5 minutes to activate a new key.</li>
+              </ol>
+              <p class="gs-note">🔒 <strong>The key is shown to the browser</strong> — that is how
+                Google's maps work — which is why B locks it to your app's address and to the one
+                API. Without <code>GOOGLE_MAPS_MAP_ID</code> the Google map stays north-up; without
+                either, the free Saver map is used, turned the same way.</p>
+              <p class="gs-note gs-note-warn">🧭 <strong>No blue route line?</strong> With a
+                destination set in the car, open <code>https://&lt;your-app&gt;/api/live/route</code>.
+                <em>"no RouteLine from the car"</em> means the car hasn't sent its route yet (check
+                the 📡 note above; after a redeploy, set the destination again). A list of
+                <code>points</code> means it's working.</p>
+            </div>
+          </details>
+        </li>
+      </ol>
+
+      <p class="guide-tip">
+        💡 <strong>Just want to look around first?</strong> You don't need any of this to
+        try the app. Ask Tesla for your data (<em>tesla.com → Privacy → Download Your Data</em>)
+        and use <strong>📁 Load EV Data</strong> — it analyses on your phone, no hosting needed.
+        The steps above are only for <em>automatic</em>, always-on logging.
+      </p>
+
+      <details class="guide-old">
+        <summary>The longer way: the app on Render, 9 steps, about an hour</summary>
+        <p class="modal-sub">For copies already set up this way, which keep working as they are, or if
+          you prefer not to have the app on your own server. Do the steps in order: Step 5 comes
+          before you first sign in (Step 6).</p>
       <!-- The easy version: the same setup in 11 plain steps, as a page and a
            PDF to read on the side or share (app/static/docs/easy-setup.*;
            regenerate the PDF from the HTML when either changes). -->
       <div class="guide-easy">
-        <strong>📄 The longer way, in plain words</strong>
+        <strong>📄 In plain words</strong>
         The app on Render in 11 short steps, with a sheet to write
         down your passwords and addresses as you go. Open it beside this guide,
         or send it to a friend.
@@ -302,13 +493,6 @@
         you run (Google Cloud, free) → <strong>your copy of this app</strong> (hosted on
         Render) → history saved in a database (Supabase) → you view it here.
       </div>
-
-      <p class="guide-tip">
-        💡 <strong>Just want to look around first?</strong> You don't need any of this to
-        try the app. Ask Tesla for your data (<em>tesla.com → Privacy → Download Your Data</em>)
-        and use <strong>📁 Load EV Data</strong> — it analyses on your phone, no hosting needed.
-        The steps below are only for <em>automatic</em>, always-on logging.
-      </p>
 
       <p class="guide-tip">
         ✏️ <strong>Use your own names.</strong> Wherever a step shows
@@ -767,90 +951,8 @@ export default {
           </details>
         </li>
 
-        <li>
-          <details>
-            <summary><span class="gs-num">10</span> 🗺️ Google Maps — live map with traffic (optional)</summary>
-            <div class="gs-body">
-              <p><strong>Why:</strong> the Live dashboard draws your car's own navigation — the
-                route, destination, arrival time, km to go and the battery % on arrival — on a
-                map. Without this step it uses the free <strong>Saver</strong> map (OpenStreetMap). With it, the map is
-                <strong>Google's</strong>, with <strong>live traffic</strong>, and with a Map ID it
-                <strong>turns with the car</strong> so the road ahead is always up, like the car's
-                screen. About 10 minutes, on a phone or computer.</p>
-              <p class="gs-note gs-note-info">📡 <strong>The car must send its navigation.</strong>
-                Relays set up before November 2026: update the bridge and re-send the car's
-                configuration once, on the relay server (as in Step 7):<br>
-                <code>sudo curl -sL https://&lt;your-app&gt;/scripts/telemetry/bridge.py -o /opt/tesla-bridge/bridge.py &amp;&amp; sudo systemctl restart tesla-bridge</code><br>
-                <code>curl -sL https://&lt;your-app&gt;/car -o c.sh &amp;&amp; sudo bash c.sh</code><br>
-                Then <code>https://&lt;your-app&gt;/api/telemetry/config</code> should show
-                <code>"synced": true</code> and <code>RouteLine</code> under <code>intervals</code>.</p>
-              <p><strong>A · Turn on the Maps JavaScript API</strong></p>
-              <ol>
-                <li>Open <strong>console.cloud.google.com</strong> (the same Google account as
-                  your relay server is fine) and pick or create a project.</li>
-                <li><strong>APIs &amp; Services → Library</strong> → search
-                  <strong>Maps JavaScript API</strong> → <strong>Enable</strong>. Google asks for a
-                  billing account; a personal dashboard stays inside the free monthly allowance
-                  (see D). No other Maps API is needed — traffic comes with this one.</li>
-              </ol>
-              <p><strong>B · Create the key and lock it to your app</strong></p>
-              <ol>
-                <li><strong>APIs &amp; Services → Credentials → Create credentials → API
-                  key</strong>. Name it e.g. <code>EV Analyzer map</code>.</li>
-                <li><strong>API restrictions → Restrict key</strong> → tick only
-                  <strong>Maps JavaScript API</strong> (untick everything else in the list).</li>
-                <li><strong>Application restrictions → Websites</strong> → add
-                  <code>https://&lt;your-app&gt;/*</code> — your own address, e.g.
-                  <code>https://&lt;yourdomain&gt;/*</code>, and your <code>…onrender.com</code>
-                  address too if you use it. Keep the <code>/*</code> at the end. <strong>Create</strong>, and
-                  copy the key (it starts <code>AIza…</code>).</li>
-              </ol>
-              <p><strong>C · Create a Map ID (the map turns with the car)</strong></p>
-              <ol>
-                <li>Search the console for <strong>Map management</strong> (Google Maps Platform)
-                  → <strong>Create Map ID</strong>.</li>
-                <li>Name <code>EV Analyzer</code>, Map type <strong>JavaScript</strong>,
-                  <strong>Vector</strong>, tick <strong>Tilt</strong> and
-                  <strong>Rotation</strong> → <strong>Save</strong>, and copy the Map ID.</li>
-              </ol>
-              <p><strong>D · Cap the cost at zero</strong></p>
-              <ol>
-                <li>The map loads once each time you open the Live page, not every second.
-                  To make sure it never bills: <strong>Google Maps Platform → Quotas</strong>
-                  (or <strong>APIs &amp; Services → Maps JavaScript API → Quotas &amp; System
-                  Limits</strong>) → <strong>Map loads per day</strong> → edit → <code>300</code>
-                  → <strong>Submit</strong>. Past it, the map quietly switches to the free Saver
-                  map for the rest of the day. (On a phone, use <em>Request Desktop Website</em>
-                  if the edit button is hidden.)</li>
-                <li><strong>Billing → Budgets &amp; alerts → Create budget</strong> for your Maps
-                  project, a small amount (e.g. RM 5), email alerts on — so any charge emails you
-                  at once.</li>
-              </ol>
-              <p><strong>E · Add both to Render</strong></p>
-              <ol>
-                <li>Render → your service → <strong>Environment</strong> → add
-                  <code>GOOGLE_MAPS_KEY</code> = the <code>AIza…</code> key, and
-                  <code>GOOGLE_MAPS_MAP_ID</code> = the Map ID → <strong>Save Changes</strong>
-                  (Render redeploys by itself).</li>
-                <li>Check <code>https://&lt;your-app&gt;/api/map-config</code>: it should show your
-                  key, <code>"traffic": true</code> and <code>"heading_up": true</code>.</li>
-                <li>Open the dashboard, turn the phone sideways → <strong>Live</strong> → swipe to
-                  <strong>Map</strong> (or Cockpit, Round Mix, Dial). Pull down to refresh first.
-                  Google can take up to 5 minutes to activate a new key.</li>
-              </ol>
-              <p class="gs-note">🔒 <strong>The key is shown to the browser</strong> — that is how
-                Google's maps work — which is why B locks it to your app's address and to the one
-                API. Without <code>GOOGLE_MAPS_MAP_ID</code> the Google map stays north-up; without
-                either, the free Saver map is used, turned the same way.</p>
-              <p class="gs-note gs-note-warn">🧭 <strong>No blue route line?</strong> With a
-                destination set in the car, open <code>https://&lt;your-app&gt;/api/live/route</code>.
-                <em>"no RouteLine from the car"</em> means the car hasn't sent its route yet (check
-                the 📡 note above; after a redeploy, set the destination again). A list of
-                <code>points</code> means it's working.</p>
-            </div>
-          </details>
-        </li>
       </ol>
+      </details>
 
       <div class="modal-actions">
         <button class="btn btn-accent" data-close>Got it</button>

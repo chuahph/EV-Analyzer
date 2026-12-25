@@ -2,7 +2,7 @@
 #
 # The one-server setup's helper (installed as /usr/local/bin/ev by server.sh).
 #
-#   sudo ev status | update | backup | connect | restart | logs
+#   sudo ev status | update | backup | connect | restart | logs | set NAME=VALUE
 #
 # server.sh installs a COPY of this and of the car scripts. The nightly update
 # only rebuilds the app, which runs in a container as an ordinary user: new
@@ -104,9 +104,26 @@ update() {
   fi
 }
 
+set_extra() {   # ev set NAME=VALUE ...: optional settings, kept across re-installs
+  local kv n
+  touch "$ETC/extra.env"; chmod 600 "$ETC/extra.env"
+  for kv in "$@"; do
+    n=${kv%%=*}
+    case "$n" in GOOGLE_MAPS_KEY|GOOGLE_MAPS_MAP_ID|GOOGLE_MAPS_API_KEY|CURRENCY|ENERGY_PRICE_PER_KWH|ENERGY_PRICE_AC_KWH|ENERGY_PRICE_DC_KWH|RATED_WH_PER_KM|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID) ;;
+      *) echo "not a setting this can change: $n" >&2; return 1 ;; esac
+    [[ "$kv" == *=* && "$kv" != *$'\n'* ]] || { echo "write it as $n=value" >&2; return 1; }
+    for f in "$ETC/extra.env" "$ETC/app.env"; do
+      { grep -v "^$n=" "$f" || true; [ -z "${kv#*=}" ] || printf '%s\n' "$kv"; } > "$f.new"
+      chmod 600 "$f.new"; mv "$f.new" "$f"
+    done
+  done
+  start "$(cat "$ETC/running")"; healthy && say "saved, and the app is running with it"
+}
+
 case "${1:-status}" in
   install) h=$(git -C "$SRC" rev-parse HEAD); build "$h"; start "$h"; healthy ;;
   update)  update "${2:-}" ;;
+  set)     shift; set_extra "$@" ;;
   backup)  backup; say "saved in $DATA/backups" ;;
   connect) connect ;;
   tick)    key_curl -o /dev/null "$LOCAL/api/sync" || true ;;
@@ -119,5 +136,5 @@ case "${1:-status}" in
     say "web      $(systemctl is-active nginx 2>/dev/null || true)"
     say "car      $(jq -r '.state + ": " + .text' "$DATA/connect.json" 2>/dev/null || echo 'not connected yet')"
     df -h / | tail -1 | awk '{print "disk     " $3 " used, " $4 " free"}' ;;
-  *) echo "sudo ev status | update | backup | connect | restart | logs"; exit 1 ;;
+  *) echo "sudo ev status | update | backup | connect | restart | logs | set NAME=VALUE"; exit 1 ;;
 esac

@@ -3938,3 +3938,23 @@ body.load-empty #score-banner, body.load-empty #kpis ~ * { display: none !import
    "Charging" short on every phone. */
 .qn-btn { flex: 1 1 auto; padding-inline: 1px; }
 .qn-btn .qn-label { max-width: none; }
+
+/* Setup Guide: the quick way first, the Render way folded under it. */
+.guide-quick { margin: 0 0 12px; }
+.guide-h { margin: 18px 0 8px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.guide-old { margin: 18px 0; border-top: 1px solid var(--border); padding-top: 14px; }
+.guide-old > summary { cursor: pointer; color: var(--muted); font-size: 13.5px; font-weight: 600; padding: 6px 0; }
+.guide-old[open] > summary { color: var(--text); margin-bottom: 8px; }
+.gs-paste { display: flex; gap: 8px; align-items: center; margin: 8px 0; padding: 8px 8px 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: rgba(0, 0, 0, .35); }
+.gs-paste code { flex: 1; min-width: 0; padding: 0; background: none; border: 0; overflow-wrap: anywhere; word-break: normal; }
+.gs-paste .btn { flex: none; }
+/* Filled-in examples in the Setup Guide. */
+.gs-ex { margin: 10px 0; padding: 10px 12px; border: 1px dashed rgba(103, 232, 249, .4); border-radius: 8px; background: rgba(34, 211, 238, .05); }
+.gs-ex > strong:first-child { display: block; margin-bottom: 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: #67e8f9; }
+.gs-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.gs-table th, .gs-table td { text-align: left; vertical-align: top; padding: 5px 6px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.gs-table tr:first-child th { border-top: 0; color: var(--muted); font-weight: 600; }
+.gs-table td:first-child { color: var(--muted); }
+.gs-table td:not(:first-child) { color: var(--text); }
+.gs-term { margin: 0; font: 11.5px/1.65 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: #c9d3dd; }
+.gs-term b { color: #67e8f9; font-weight: 600; } .gs-term i { color: var(--muted); }
