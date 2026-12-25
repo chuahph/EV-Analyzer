@@ -87,6 +87,33 @@ def _arriving(session: Session, vin: str) -> bool:
     return bool(isinstance(latest, dict) and latest.get(vin))
 
 
+def _heard_at(session: Session, vin: str) -> float:
+    """When the car's newest stored reading was taken (epoch), 0 for never."""
+    try:
+        seen = json.loads(state.get(session, state.TELEMETRY_SEEN_KEY) or "{}") or {}
+        return float((seen.get("last_record_ts_by_vin") or {}).get(vin) or 0.0)
+    except (ValueError, TypeError, AttributeError):
+        return 0.0
+
+
+def _arriving_here(session: Session, vin: str, car: dict) -> bool:
+    """Whether the car sends to THIS box, for the checklist's last ticks.
+
+    A history copied from another server (app/copy_db.py) brings that server's
+    last readings along, which said "the car is sending" about a car that had
+    no signal. Only a reading newer than the settings this box sent counts.
+    """
+    from .api.routes import _LIVE_MEM
+
+    try:
+        sent = float(car.get("at") or 0.0)
+        # _t, not the entry itself: a restart fills that with the last place.
+        live = float((_LIVE_MEM.get(vin) or {}).get("_t") or 0.0)
+    except (TypeError, ValueError):
+        return False
+    return bool(sent) and max(live, _heard_at(session, vin)) > sent
+
+
 def unfinished(session: Session) -> bool:
     """No car has sent anything yet: the app opens on the checklist, so a phone
     put away after the sign-in comes back to the step that is left."""
@@ -101,14 +128,16 @@ def setup_status(session: Session = Depends(get_session)) -> dict:
     domain = (get_settings().tesla_partner_domain or "").strip().lower()
     vin = (state.active_vin(session) or "") if state.active_token(session) else ""
     linked = bool(vin)
-    arriving = linked and _arriving(session, vin)
+    car = _connect()
+    arriving = linked and _arriving_here(session, vin, car)
     # A car that streams has approved the key; no need to ask Tesla.
     paired = True if arriving else (key_paired(session, vin) if linked else None)
-    car = _connect()
     return {"one_server": enabled(), "domain": domain,
             "tesla_app": auth.oauth_configured(), "linked": linked, "paired": paired,
             "car": {"state": car.get("state"), "text": car.get("text"), "at": car.get("at")},
-            "arriving": arriving, "ready": arriving}
+            "arriving": arriving, "ready": arriving,
+            # A history is there already: the app is worth opening meanwhile.
+            "history": linked and _arriving(session, vin)}
 
 
 @router.post("/api/setup/connect")
@@ -176,7 +205,7 @@ function draw(s){
   else if(c.state==='failed')add('bad','Connect the car',(c.text||'It did not work.')+' It is tried again by itself.',again);
   else if(c.state==='unpaired')add('bad','Connect the car',s.paired===true?'The car did not take the settings yet. This is tried again by itself.':'The car refused because the key is not approved yet. Approve it above, then:',again);
   else add('now','Connect the car','Being done for you, within a minute or two.');
-  add(s.arriving?'done':(c.state==='sent'?'now':'later'),'First data from the car',s.arriving?'All set. Your next drive shows up by itself.':(c.state==='sent'?'Unlock the car or open the Tesla app to wake it. It can take a few minutes.':'Comes by itself.'),s.ready?'<a class="btn" href="/">Open EV Analyzer</a>'+again.replace('Try again now','Send the car its settings again'):(c.state==='sent'?again:''));
+  add(s.arriving?'done':(c.state==='sent'?'now':'later'),'First data from the car',s.arriving?'All set. Your next drive shows up by itself.':(c.state==='sent'?'Unlock the car or open the Tesla app to wake it. It can take a few minutes.':'Comes by itself.'),s.ready?'<a class="btn" href="/">Open EV Analyzer</a>'+again.replace('Try again now','Send the car its settings again'):(c.state==='sent'?(s.history?'<a class="btn" href="/">Open EV Analyzer</a>':'')+again:''));
   const html=st.map(([k,t,x,h],i)=>'<li class="'+k+'"><i class="n" style="font-style:normal">'+(k==='done'?'✓':k==='bad'?'!':i+1)+'</i><div><b>'+E(t)+'</b><span>'+E(x)+'</span>'+(h?'<div>'+h+'</div>':'')+'</div></li>').join('');
   if(html===last)return;last=html;
   document.getElementById('steps').innerHTML=html;

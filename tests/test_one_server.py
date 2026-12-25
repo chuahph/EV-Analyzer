@@ -293,3 +293,42 @@ def test_waiting_for_ubuntus_own_updates_carries_on_after(busy_for, tmp_path):
                  % (busy_for, fn))
     r = subprocess.run(["bash", str(f)], capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.endswith("on\n"), r.stdout + r.stderr
+
+
+def test_readings_copied_from_another_server_are_not_the_car_sending(client, box, monkeypatch):
+    # A moved install said "The car is sending" about a car with no signal: the
+    # old server's last readings had come across with the history.
+    import json
+
+    from app.api import routes
+    monkeypatch.setattr(state, "active_token", lambda s: "tok")
+    monkeypatch.setattr(state, "active_vin", lambda s: VIN)
+    monkeypatch.setattr(one_server, "key_paired", lambda s, v: True)
+    monkeypatch.setattr(routes, "_LIVE_MEM", {})
+
+    def heard(ts):
+        with SessionLocal() as s:
+            state.put(s, state.TELEMETRY_LATEST_KEY, json.dumps({VIN: {"Soc": 50}}))
+            state.put(s, state.TELEMETRY_SEEN_KEY, json.dumps({"last_record_ts_by_vin": {VIN: ts}}))
+            s.commit()
+    try:
+        heard(1000.0)
+        st = _status(client)
+        assert (st["arriving"], st["ready"], st["history"]) == (False, False, True)
+        (box / "connect.json").write_text('{"state":"sent","text":"ok","at":2000}')
+        assert _status(client)["arriving"] is False
+        # The app itself still opens on the dashboard: there is a history.
+        client.post("/login", data={"passcode": "hello1234"})
+        assert client.get("/", follow_redirects=False).status_code == 200
+        heard(2005.0)
+        assert _status(client)["ready"] is True
+        heard(1000.0)
+        routes._LIVE_MEM[VIN] = {"Location": {"latitude": 5.3, "longitude": 100.3}}
+        assert _status(client)["arriving"] is False   # put there by a restart
+        routes._LIVE_MEM[VIN]["_t"] = 2005.0
+        assert _status(client)["arriving"] is True
+    finally:
+        with SessionLocal() as s:
+            state.put(s, state.TELEMETRY_LATEST_KEY, "")
+            state.put(s, state.TELEMETRY_SEEN_KEY, "")
+            s.commit()
