@@ -182,7 +182,7 @@ OVERVIEW = """<figure><svg viewBox="0 0 360 424" role="img" aria-label="The car 
 
 # How the accounts, names and keys hang together on the one-server setup.
 LINKS = """<section class="wide" id="links"><h2>What belongs to what</h2>
-<p>Three accounts (Cloudflare, Google and Tesla), one server and one key pair. The key is what makes the car trust your server, and only your server.</p>
+<p>Three accounts (Cloudflare, Google and Tesla), one server and one key pair. The key is what makes the car trust your server.</p>
 <div class="pair"><figure><svg viewBox="0 0 360 520" role="img" aria-label="GitHub gives the server a new version each night. Cloudflare points your two web names at the server. The server holds the app, the database, the receiver, the private key and the certificate. It signs in to Tesla and sends the car its signed settings through Tesla. The car sends readings to the receiver. You open the app on your phone with a passcode, and approve the public key for the car once in the Tesla app.">
 <g font-size="12.5" text-anchor="middle" fill="var(--ink)">
 <rect x="8" y="8" width="164" height="50" rx="9" fill="var(--box)" stroke="var(--line)"/><text x="90" y="29" font-weight="700">GitHub</text><text x="90" y="46" fill="var(--soft)">the app's code</text>
