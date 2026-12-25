@@ -86,6 +86,15 @@ if [ ! -f "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" ]; then
   rm -f /etc/nginx/sites-enabled/ev-https /etc/nginx/modules-enabled/99-ev-stream.conf
   nginx -t >>"$LOG" 2>&1; systemctl enable nginx >>"$LOG" 2>&1; systemctl restart nginx
 fi
+# One made before this web server was here renews by taking port 80 itself,
+# which nginx now holds: from now on through nginx.
+for h in "$DOMAIN" "$CAR_HOST"; do
+  R="/etc/letsencrypt/renewal/$h.conf"
+  if [ -f "$R" ] && grep -q '^authenticator = standalone' "$R"; then
+    sed -i 's/^authenticator = standalone/authenticator = webroot\nwebroot_path = \/var\/www\/certbot,/; /^\[\[webroot_map\]\]/,$d' "$R"
+    printf '[[webroot_map]]\n%s = /var/www/certbot\n' "$h" >> "$R"
+  fi
+done
 # One each: the car's certificate is named after the host the car is told.
 for h in "$DOMAIN" "$CAR_HOST"; do
   [ -f "/etc/letsencrypt/live/$h/fullchain.pem" ] || certbot certonly --webroot -w /var/www/certbot \

@@ -58,6 +58,19 @@ from a fork: `EV_REPO=https://github.com/you/EV-Analyzer bash <(...)`.
 The longer way (the app on Render, the receiver on its own box) follows and
 keeps working.
 
+### Moving a Render install onto its receiver box
+
+In the SSH window of the box the car already streams to:
+
+```bash
+curl -sL https://<your-app>/move -o m.sh && sudo bash m.sh
+```
+
+It keeps the web name, the Tesla app and the car's key, and copies the history
+(everything but the Tesla sign-in). Nothing changes until the web name points at
+the box; if the last part fails, the receiver is put back. To go back later:
+`sudo bash /root/ev-before-move/back.sh`.
+
 ## Features
 
 **Data logging**

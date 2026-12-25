@@ -1,7 +1,9 @@
 """The one-server setup: its checklist, its status for the box, its scripts."""
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -182,3 +184,43 @@ def test_the_car_is_told_to_trust_more_than_todays_certificate():
     two, one = (d / "02-configure-vehicle.sh").read_text(), (d / "01-vm-setup.sh").read_text()
     assert "ISRG_Root_*.crt" in two and "/etc/tesla/car-trusts.pem" in two
     assert "openssl verify -CAfile /etc/tesla/car-trusts.pem" in one
+
+
+def _run_copy(src, dst):
+    env = {**os.environ, "COPY_FROM": f"sqlite:///{src}", "DATABASE_URL": f"sqlite:///{dst}"}
+    return subprocess.run([sys.executable, "-m", "app.copy_db"], cwd=ROOT, env=env,
+                          capture_output=True, text=True)
+
+
+def test_moving_copies_the_history_but_not_the_tesla_sign_in(tmp_path):
+    src, dst = tmp_path / "old.db", tmp_path / "new.db"
+    from sqlalchemy import create_engine, insert, select
+
+    from app import models
+    from app.database import Base
+    eng = create_engine(f"sqlite:///{src}")
+    Base.metadata.create_all(eng)
+    settings = Base.metadata.tables["settings"]
+    with eng.begin() as c:
+        for k in (state.TOKEN_KEY, state.REFRESH_KEY, "rates"):
+            c.execute(insert(settings).values(key=k, value="v"))
+        c.execute(insert(models.Vehicle.__table__).values(id=1, vin=VIN))
+    r = _run_copy(src, dst)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith("copied 0 trips")
+    with create_engine(f"sqlite:///{dst}").connect() as c:
+        assert set(c.execute(select(settings.c.key)).scalars()) == {"rates"}
+        assert c.execute(select(models.Vehicle.__table__.c.vin)).scalar() == VIN
+    again = _run_copy(src, dst)
+    assert again.returncode != 0 and "nothing copied" in again.stderr
+
+
+def test_the_move_script_is_served_and_keeps_the_code_readable(client):
+    client.cookies.clear()
+    r = client.get("/move")
+    assert r.status_code == 200 and r.text.startswith("#!/usr/bin/env bash")
+    subprocess.run(["bash", "-n", str(ROOT / "scripts/setup/move.sh")], check=True)
+    # A private umask while fetching the code leaves the container, which runs
+    # as another user, unable to read it. Only secrets are written under 077.
+    bare = [ln for ln in r.text.splitlines() if ln.startswith("umask")]
+    assert bare and all(ln.startswith("umask 022") for ln in bare)

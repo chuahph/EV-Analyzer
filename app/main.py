@@ -142,7 +142,7 @@ BRIDGE_PATH = "/scripts/telemetry/bridge.py"
 # /vm and /car join them: curl running on the receiver box has no passcode
 # cookie, and both serve scripts this public repository already publishes;
 # the bridge they fetch is the same.
-_OPEN_PATHS = {"/login", "/api/health", "/api/ping", TESLA_KEY_PATH, "/vm", "/car",
+_OPEN_PATHS = {"/login", "/api/health", "/api/ping", TESLA_KEY_PATH, "/vm", "/car", "/move",
                BRIDGE_PATH}
 # Reached from another site on purpose: Tesla's sign-in redirects back here.
 # Guarded by its own OAuth state check instead.
@@ -584,7 +584,7 @@ def manifest() -> FileResponse:
 # Short because the receiver box is set up by TYPING `curl -sL <app>/vm`
 # into Google's SSH-in-browser, which will not reliably paste on iOS.
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts" / "telemetry"
-_SCRIPTS = {"vm": "01-vm-setup.sh", "car": "02-configure-vehicle.sh"}
+_SCRIPTS = {"vm": "01-vm-setup.sh", "car": "02-configure-vehicle.sh", "move": "../setup/move.sh"}
 _HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
@@ -615,6 +615,12 @@ def vm_script(request: Request) -> PlainTextResponse:
 @app.get("/car")
 def car_script() -> PlainTextResponse:
     return PlainTextResponse(_script(_SCRIPTS["car"]), media_type="text/x-shellscript")
+
+
+@app.get("/move")
+def move_script() -> PlainTextResponse:
+    """Moves an install on Render onto its receiver box (scripts/setup/move.sh)."""
+    return PlainTextResponse(_script(_SCRIPTS["move"]), media_type="text/x-shellscript")
 
 
 @app.get(BRIDGE_PATH)
