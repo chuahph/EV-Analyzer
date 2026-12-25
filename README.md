@@ -37,6 +37,26 @@ python scripts/build_site.py --out site   # → ./site (open site/index.html)
 
 ---
 
+## Quick setup (one server, one paste)
+
+The short way for a new user: a web name, a Tesla developer app, then in
+[Google Cloud Shell](https://shell.cloud.google.com):
+
+```bash
+bash <(curl -sL https://chuahph.github.io/EV-Analyzer/setup)
+```
+
+`scripts/setup/cloud.sh` makes one free-tier `e2-micro` server;
+`scripts/setup/server.sh` puts the app, its database, the car's receiver and
+the web server on it; `/setup` in the app walks through signing in and
+approving the key; `ev` on the server handles updates (nightly, going back if a
+new version does not start), backups and sending the car its settings. The
+steps are in [the quick guide](app/static/docs/quick-setup.html). To install
+from a fork: `EV_REPO=https://github.com/you/EV-Analyzer bash <(...)`.
+
+The longer way (the app on Render, the receiver on its own box) follows and
+keeps working.
+
 ## Features
 
 **Data logging**

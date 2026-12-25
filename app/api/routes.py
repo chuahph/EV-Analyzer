@@ -3681,7 +3681,9 @@ def oauth_callback(
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(400, f"OAuth exchange failed: {exc}") from exc
     # Land the user back on the dashboard.
-    resp = RedirectResponse(f"/?linked={result['source']}")
+    from .. import one_server
+
+    resp = RedirectResponse("/setup" if one_server.enabled() else f"/?linked={result['source']}")
     resp.delete_cookie(OAUTH_STATE_COOKIE)
     return resp
 

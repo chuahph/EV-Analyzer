@@ -67,6 +67,8 @@ def build(out_dir: Path) -> None:
     shutil.copytree(STATIC / "icons", out_dir / "icons", dirs_exist_ok=True)
     # The easy setup guide (page + PDF) and the app tour video, linked from the in-app Setup Guide.
     shutil.copytree(STATIC / "docs", out_dir / "docs", dirs_exist_ok=True)
+    # The one-paste installer for Google Cloud Shell, at a short address.
+    shutil.copy(ROOT / "scripts" / "setup" / "cloud.sh", out_dir / "setup")
     manifest = json.loads((STATIC / "manifest.webmanifest").read_text())
     manifest["start_url"] = "./"
     manifest["scope"] = "./"

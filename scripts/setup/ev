@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+#
+# The one-server setup's helper (installed as /usr/local/bin/ev by server.sh).
+#
+#   sudo ev status | update | backup | connect | restart | logs
+#
+# server.sh installs a COPY of this and of the car scripts. The nightly update
+# only rebuilds the app, which runs in a container as an ordinary user: new
+# code from the repository never runs as root on the server by itself.
+set -euo pipefail
+ETC=/etc/ev-analyzer SRC=/opt/ev-analyzer DATA=/var/lib/ev-analyzer LIB=/usr/local/lib/ev-analyzer
+IMG=ev-analyzer NAME=ev-app LOCAL=http://127.0.0.1:8000
+[ "$(id -u)" -eq 0 ] || { echo "run with sudo: sudo ev $*" >&2; exit 1; }
+say() { printf '%s  %s\n' "$(date '+%F %T')" "$*"; }
+
+healthy() {   # up to 90 s: a first start creates the database
+  local i
+  for i in $(seq 1 45); do
+    curl -fsS -m 5 "$LOCAL/api/ping" >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  return 1
+}
+build() { docker build -q -t "$IMG:$1" "$SRC" >/dev/null; }
+start() {   # start <commit>
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker run -d --name "$NAME" --restart unless-stopped \
+    -p 127.0.0.1:8000:8000 --env-file "$ETC/app.env" -e GITHUB_SHA="$1" \
+    -v "$DATA":/app/data --user 1000:1000 --cap-drop ALL \
+    --security-opt no-new-privileges --log-opt max-size=10m --log-opt max-file=3 \
+    "$IMG:$1" >/dev/null
+  echo "$1" > "$ETC/running"
+}
+backup() {
+  [ -f "$DATA/tesla_analyzer.db" ] || return 0
+  mkdir -p "$DATA/backups"
+  # SQLite's own backup: a plain copy of a database in use can be torn.
+  python3 - "$DATA/tesla_analyzer.db" "$DATA/backups/$(date +%F).db" <<'P'
+import sqlite3, sys
+a, b = sqlite3.connect(sys.argv[1], timeout=60), sqlite3.connect(sys.argv[2])
+a.backup(b); b.execute("PRAGMA journal_mode=DELETE"); b.close(); a.close()
+P
+  chown -R 1000:1000 "$DATA/backups"
+  ls -1t "$DATA"/backups/*.db | tail -n +8 | xargs -r rm -f
+}
+key_curl() {   # the key goes in through stdin, not the process list
+  printf 'header = "x-sync-key: %s"\n' "$(cat "$ETC/sync.key")" | curl -sS -m 60 -K - "$@"
+}
+note() {   # what the setup page shows about the car: note <state> <text>
+  jq -n --arg s "$1" --arg t "$2" --argjson at "$(date +%s)" '{state:$s,text:$t,at:$at}' > "$DATA/connect.json.new"
+  chmod 644 "$DATA/connect.json.new"; mv "$DATA/connect.json.new" "$DATA/connect.json"
+}
+
+connect() {
+  exec 9>/run/ev-connect.lock; flock -n 9 || return 0
+  local done_f="$ETC/connected" next_f=/run/ev-connect.next tries_f=/run/ev-connect.tries
+  # Asked for again on the setup page: start over at once.
+  if [ -f "$DATA/connect.request" ]; then rm -f "$DATA/connect.request" "$done_f" "$next_f" "$tries_f"; fi
+  [ -f "$done_f" ] && return 0
+  [ -f "$next_f" ] && [ "$(date +%s)" -lt "$(cat "$next_f")" ] && return 0
+  local st; st=$(key_curl -f "$LOCAL/api/setup/status" 2>/dev/null) || return 0
+  [ "$(jq -r .linked <<<"$st")" = true ] || return 0
+  # Not approved in the Tesla app yet: sending would only be refused.
+  [ "$(jq -r .paired <<<"$st")" != false ] || return 0
+  note sending "Telling the car where to send its trips"
+  local log=/var/log/ev-connect.log n
+  if TELEMETRY_FORCE=1 bash "$LIB/02-configure-vehicle.sh" >"$log" 2>&1; then
+    date +%s > "$done_f"; rm -f "$next_f" "$tries_f"
+    note sent "Tesla has the settings. The car takes them when it next wakes."
+    return 0
+  fi
+  n=$(( $(cat "$tries_f" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$tries_f"
+  # 2, 4, 6 ... up to 30 minutes apart.
+  echo $(( $(date +%s) + 60 * (n * 2 < 30 ? n * 2 : 30) )) > "$next_f"
+  if grep -q '412' "$log"; then note unpaired "The car has not approved the key yet"
+  else note failed "$(grep -a 'ERROR:' "$log" | tail -1 | sed 's/\x1b\[[0-9;]*m//g; s/^ERROR: //' | cut -c1-200)"; fi
+}
+
+update() {
+  local old new
+  old=$(cat "$ETC/running" 2>/dev/null || true)
+  git -C "$SRC" fetch -q --depth 1 origin "$(cat "$ETC/branch")"
+  new=$(git -C "$SRC" rev-parse FETCH_HEAD)
+  if [ "$new" = "$old" ]; then say "already up to date (${old:0:7})"; return 0; fi
+  # One that did not start is not tried again every night; a newer one is.
+  if [ "$new" = "$(cat "$ETC/bad" 2>/dev/null || true)" ] && [ "${1:-}" != again ]; then
+    say "${new:0:7} did not start last time: waiting for a newer one (sudo ev update again: try it anyway)"; return 0
+  fi
+  say "updating ${old:0:7} -> ${new:0:7}"
+  backup
+  git -C "$SRC" reset -q --hard FETCH_HEAD
+  if build "$new" && start "$new" && healthy; then
+    say "now on ${new:0:7}"
+    # The previous one is kept to go back to; older ones go.
+    docker images "$IMG" --format '{{.Tag}}' | grep -vx -e "$new" -e "${old:-none}" \
+      | sed "s/^/$IMG:/" | xargs -r docker rmi -f >/dev/null 2>&1 || true
+    docker image prune -f >/dev/null 2>&1 || true
+  else
+    say "the new version did not start: going back to ${old:0:7}"
+    echo "$new" > "$ETC/bad"
+    [ -n "$old" ] && git -C "$SRC" reset -q --hard "$old" 2>/dev/null || true
+    [ -n "$old" ] && start "$old" && healthy
+    return 1
+  fi
+}
+
+case "${1:-status}" in
+  install) h=$(git -C "$SRC" rev-parse HEAD); build "$h"; start "$h"; healthy ;;
+  update)  update "${2:-}" ;;
+  backup)  backup; say "saved in $DATA/backups" ;;
+  connect) connect ;;
+  tick)    key_curl -o /dev/null "$LOCAL/api/sync" || true ;;
+  restart) docker restart "$NAME" >/dev/null; healthy && say "running" ;;
+  logs)    docker logs --tail 80 "$NAME" ;;
+  status)
+    say "app      $(docker inspect -f '{{.State.Status}}' "$NAME" 2>/dev/null | grep . || echo missing) ($(cut -c1-7 "$ETC/running" 2>/dev/null))"
+    say "receiver $(docker inspect -f '{{.State.Status}}' fleet-telemetry 2>/dev/null | grep . || echo missing)"
+    say "bridge   $(systemctl is-active tesla-bridge 2>/dev/null || true)"
+    say "web      $(systemctl is-active nginx 2>/dev/null || true)"
+    say "car      $(jq -r '.state + ": " + .text' "$DATA/connect.json" 2>/dev/null || echo 'not connected yet')"
+    df -h / | tail -1 | awk '{print "disk     " $3 " used, " $4 " free"}' ;;
+  *) echo "sudo ev status | update | backup | connect | restart | logs"; exit 1 ;;
+esac

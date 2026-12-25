@@ -46,9 +46,21 @@ def _make_engine():
         # Ensure the parent directory exists for file-based SQLite DBs.
         if path:
             os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
-        return create_engine(
-            url, connect_args={"check_same_thread": False}, future=True
+        eng = create_engine(
+            url, connect_args={"check_same_thread": False, "timeout": 30}, future=True
         )
+
+        # A one-server install keeps its trips in this file, written by the car's
+        # stream while the pages read it: with a write-ahead log neither waits
+        # for the other, and two writers queue instead of failing "locked".
+        @event.listens_for(eng, "connect")
+        def _sqlite_wal(conn, _record):
+            cur = conn.cursor()
+            cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA synchronous=NORMAL")
+            cur.close()
+
+        return eng
     # Hosted databases drop idle connections; pre-ping revalidates them.
     return create_engine(url, pool_pre_ping=True, future=True)
 

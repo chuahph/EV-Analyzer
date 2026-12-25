@@ -1,0 +1,173 @@
+"""The setup checklist of a one-server install (scripts/setup/server.sh).
+
+There, the app, the receiver the car streams to and the web server share one
+box, and what is left for a person is two taps: sign in with Tesla, and approve
+the key in the Tesla app. ``/setup`` shows where that stands and says what to
+do next; ``/api/setup/status`` is the same for the box itself, whose ``ev
+connect`` sends the car its settings as soon as the key is approved.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+
+import httpx
+from fastapi import APIRouter, Depends
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from sqlalchemy.orm import Session
+
+from . import auth, state
+from .config import get_settings
+from .database import get_session
+
+router = APIRouter()
+# Asked of Tesla at most this often: every open page and the box ask here.
+PAIRED_CACHE_SEC = 20.0
+_paired: dict[str, tuple[float, bool | None]] = {}
+
+
+def enabled() -> bool:
+    return os.environ.get("EV_ONE_SERVER", "") == "1"
+
+
+def _state_dir() -> Path:
+    return Path(os.environ.get("EV_STATE_DIR", "/app/data"))
+
+
+def _connect() -> dict:
+    """What the box last said about sending the car its settings."""
+    try:
+        d = json.loads((_state_dir() / "connect.json").read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def key_paired(session: Session, vin: str) -> bool | None:
+    """Whether the car has approved this app's key; None when Tesla does not say."""
+    at, was = _paired.get(vin, (0.0, None))
+    if at and time.monotonic() - at < PAIRED_CACHE_SEC:
+        return was
+    out = None
+    try:
+        resp = httpx.post(
+            f"{state.active_base_url(session)}/api/1/vehicles/fleet_status",
+            json={"vins": [vin]}, timeout=15.0,
+            headers={"Authorization": f"Bearer {state.active_token(session)}"})
+        resp.raise_for_status()
+        body = resp.json()
+        body = body.get("response", body) or {}
+        if vin in (body.get("key_paired_vins") or []):
+            out = True
+        elif vin in (body.get("unpaired_vins") or []):
+            out = False
+    except (httpx.HTTPError, ValueError, AttributeError):
+        out = None
+    _paired[vin] = (time.monotonic(), out)
+    return out
+
+
+def _arriving(session: Session, vin: str) -> bool:
+    from .api.routes import _LIVE_MEM
+
+    if _LIVE_MEM.get(vin):
+        return True
+    try:
+        latest = json.loads(state.get(session, state.TELEMETRY_LATEST_KEY) or "{}") or {}
+    except ValueError:
+        return False
+    return bool(isinstance(latest, dict) and latest.get(vin))
+
+
+@router.get("/api/setup/status")
+def setup_status(session: Session = Depends(get_session)) -> dict:
+    domain = (get_settings().tesla_partner_domain or "").strip().lower()
+    vin = (state.active_vin(session) or "") if state.active_token(session) else ""
+    linked = bool(vin)
+    arriving = linked and _arriving(session, vin)
+    # A car that streams has approved the key; no need to ask Tesla.
+    paired = True if arriving else (key_paired(session, vin) if linked else None)
+    car = _connect()
+    return {"one_server": enabled(), "domain": domain,
+            "tesla_app": auth.oauth_configured(), "linked": linked, "paired": paired,
+            "car": {"state": car.get("state"), "text": car.get("text"), "at": car.get("at")},
+            "arriving": arriving, "ready": arriving}
+
+
+@router.post("/api/setup/connect")
+def setup_connect() -> JSONResponse:
+    """Ask the box to send the car its settings again, now."""
+    if not enabled():
+        return JSONResponse({"ok": False}, status_code=404)
+    try:
+        (_state_dir() / "connect.request").write_text(str(int(time.time())))
+    except OSError:
+        return JSONResponse({"ok": False}, status_code=500)
+    return JSONResponse({"ok": True})
+
+
+def sign_in_failed(path: str, detail: object) -> RedirectResponse | None:
+    """Back to the checklist with the reason, in place of raw JSON on a phone."""
+    if not enabled() or not path.startswith("/api/link/oauth/"):
+        return None
+    return RedirectResponse("/setup?" + urlencode({"why": str(detail)[:400]}), status_code=303)
+
+
+@router.get("/setup")
+def setup_page() -> HTMLResponse:
+    return HTMLResponse(PAGE, headers={"Cache-Control": "no-store"})
+
+
+PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Connect your car · EV Analyzer</title><link rel="icon" href="/static/icons/icon-192.png">
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#0b0f14;color:#e6ebf0;font:16px/1.5 system-ui,-apple-system,sans-serif;padding:max(24px,env(safe-area-inset-top)) 16px 40px}
+main{max-width:520px;margin:0 auto}h1{font-size:24px;margin:0 0 4px}p{margin:0}.sub{color:#97a4b2;margin-bottom:20px}
+ol{list-style:none;margin:0;padding:0}li{display:grid;grid-template-columns:32px 1fr;gap:12px;padding:16px;border:1px solid #232c37;border-radius:12px;background:#12181f;margin-bottom:10px}
+li .n{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:#1d2630;color:#97a4b2}
+li.done .n{background:#14532d;color:#4ade80}li.now{border-color:#22d3ee}li.now .n{background:#0e4a57;color:#67e8f9}li.later{opacity:.55}li.bad{border-color:#f59e0b}li.bad .n{background:#5a3c07;color:#fbbf24}
+#why{border:1px solid #f59e0b;background:#2a1f08;border-radius:12px;padding:14px 16px;margin-bottom:14px;font-size:14.5px;overflow-wrap:anywhere}#why small{display:block;color:#b3bfcb;margin-top:6px;font-size:13px}li b{display:block}li span{color:#b3bfcb;font-size:14.5px}
+.btn{display:inline-block;margin:12px 8px 0 0;padding:12px 18px;border-radius:10px;border:0;background:#e82127;color:#fff;font:600 16px system-ui;text-decoration:none;cursor:pointer}
+.btn.alt{background:#232c37}.foot{color:#97a4b2;font-size:13.5px;margin-top:16px}a{color:#67e8f9}
+</style></head><body><main><h1>⚡ Connect your car</h1><p class="sub" id="sub">Two taps, then a drive.</p><div id="why" hidden role="alert"></div><ol id="steps" aria-live="polite"><li><i class="n">…</i><div><b>Checking</b></div></li></ol>
+<p class="foot"><a href="/?look">Look around the app first</a></p></main><script>
+const E=(t)=>{const d=document.createElement('div');d.textContent=t==null?'':t;return d.innerHTML};
+let last='';
+const why=new URLSearchParams(location.search).get('why');
+if(why){const w=document.getElementById('why'),keys=/CLIENT_ID|401|unauthorized|invalid_client/i.test(why);w.hidden=false;
+  w.innerHTML=(keys?'<b>Tesla did not accept this app\u2019s registration.</b> Check at developer.tesla.com that the Allowed Origin and Redirect URI are for https://'+E(location.host)+'. If the Client ID or Secret was mistyped, paste the setup line in Google Cloud Shell again and enter them again.':'<b>The Tesla sign-in did not finish.</b> Please try again.')+'<small>'+E(why)+'</small>';
+  history.replaceState(null,'','/setup')}
+function draw(s){
+  const c=s.car||{},st=[];
+  const add=(k,t,x,h)=>st.push([k,t,x,h||'']);
+  add('done','Your server is running','https://'+s.domain);
+  add(s.linked?'done':'now','Sign in with Tesla',s.linked?'Signed in.':'Use the Tesla account your car is on, and allow everything it asks.',s.linked?'':'<a class="btn" href="/api/link/oauth/start">Sign in with Tesla</a>');
+  const key='<a class="btn" href="https://tesla.com/_ak/'+encodeURIComponent(s.domain)+'" target="_blank" rel="noopener">Approve in the Tesla app</a>';
+  if(!s.linked)add('later','Approve the key','Lets the car trust your server.');
+  else if(s.paired===true)add('done','Approve the key','The car trusts your server.');
+  else add('now','Approve the key','On the phone with the Tesla app, near the car. You may be asked to tap your key card. This page notices by itself.',key);
+  const again='<button class="btn alt" type="button" id="again">Try again now</button>';
+  if(s.arriving||c.state==='sent')add('done','Connect the car',s.arriving?'The car is sending.':c.text);
+  else if(!s.linked||s.paired===false)add('later','Connect the car','Done for you once the key is approved.');
+  else if(c.state==='failed')add('bad','Connect the car',(c.text||'It did not work.')+' It is tried again by itself.',again);
+  else if(c.state==='unpaired')add('bad','Connect the car',s.paired===true?'The car did not take the settings yet. This is tried again by itself.':'The car refused because the key is not approved yet. Approve it above, then:',again);
+  else add('now','Connect the car','Being done for you, within a minute or two.');
+  add(s.arriving?'done':(c.state==='sent'?'now':'later'),'First data from the car',s.arriving?'All set. Your next drive shows up by itself.':(c.state==='sent'?'Unlock the car or open the Tesla app to wake it. It can take a few minutes.':'Comes by itself.'),s.ready?'<a class="btn" href="/">Open EV Analyzer</a>':(c.state==='sent'?again:''));
+  const html=st.map(([k,t,x,h],i)=>'<li class="'+k+'"><i class="n" style="font-style:normal">'+(k==='done'?'✓':k==='bad'?'!':i+1)+'</i><div><b>'+E(t)+'</b><span>'+E(x)+'</span>'+(h?'<div>'+h+'</div>':'')+'</div></li>').join('');
+  if(html===last)return;last=html;
+  document.getElementById('steps').innerHTML=html;
+  document.getElementById('sub').textContent=s.ready?'Everything is connected.':'Two taps, then a drive.';
+  const b=document.getElementById('again');
+  if(b)b.onclick=async()=>{b.disabled=true;b.textContent='Asked: within a minute';await fetch('/api/setup/connect',{method:'POST'}).catch(()=>{})};
+}
+async function tick(){let wait=6000;
+  if(!document.hidden)try{const r=await fetch('/api/setup/status');if(r.status===401){location.href='/login';return}if(r.ok){const s=await r.json();draw(s);if(s.ready)wait=60000}}
+  catch(_){document.getElementById('sub').textContent='No connection. Trying again…'}
+  setTimeout(tick,wait)}
+tick();document.addEventListener('visibilitychange',()=>{if(!document.hidden)fetch('/api/setup/status').then(r=>r.ok&&r.json()).then(s=>s&&draw(s)).catch(()=>{})});
+</script></body></html>"""

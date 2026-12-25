@@ -12,12 +12,16 @@ from pathlib import Path
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse,
                                RedirectResponse, Response, StreamingResponse)
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from . import one_server
 from .api.routes import router as api_router
 from .collector import seed_demo_if_empty
 from .config import get_settings
-from .database import init_db
+from . import state
+from .database import SessionLocal, init_db
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -220,7 +224,10 @@ async def _passcode_gate(request: Request, call_next):
                      # to be signed by a private key that deliberately never
                      # leaves that box, so the token has to travel instead —
                      # see fleet_token for what is and is not handed over.
-                     "/api/fleet-token")
+                     "/api/fleet-token",
+                     # And, on a one-server install, how far the setup is:
+                     # whether to send the car its settings yet.
+                     "/api/setup/status")
         and hmac.compare_digest(
             request.headers.get("x-sync-key") or request.query_params.get("key", ""),
             sync_key)
@@ -437,6 +444,14 @@ def _startup() -> None:
 
 
 app.include_router(api_router)
+app.include_router(one_server.router)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error(request: Request, exc: StarletteHTTPException) -> Response:
+    return (one_server.sign_in_failed(request.url.path, exc.detail)
+            or await http_exception_handler(request, exc))
+
 
 TOUR_PATH = STATIC_DIR / "docs" / "app-tour.mp4"
 
@@ -505,7 +520,7 @@ ASSET_VERSION = _asset_version()
 
 
 @app.get("/")
-def index() -> HTMLResponse:
+def index(request: Request) -> Response:
     """The dashboard, with its asset URLs stamped with the deployed build.
 
     The stamp is what makes a reload reliable, and without it a reload was not.
@@ -520,6 +535,12 @@ def index() -> HTMLResponse:
     every deploy is fetched exactly once and then cached hard. The page itself
     must never be cached, or the stamp inside it would be the stale thing.
     """
+    # A one-server install with no car yet opens on its checklist; "Look around"
+    # there comes back here with the sample data.
+    if one_server.enabled() and "look" not in request.query_params:
+        with SessionLocal() as session:
+            if not state.active_token(session):
+                return RedirectResponse("/setup", status_code=303)
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     html = (html
             .replace('href="/static/style.css"',

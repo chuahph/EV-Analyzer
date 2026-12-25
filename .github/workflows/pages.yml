@@ -13,6 +13,7 @@ on:
       - "app/importer.py"
       - "app/models.py"
       - "scripts/build_site.py"
+      - "scripts/setup/cloud.sh"
       - "requirements.txt"
       - ".github/workflows/pages.yml"
   workflow_dispatch:

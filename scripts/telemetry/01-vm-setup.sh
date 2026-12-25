@@ -122,13 +122,17 @@ RAW_BASE="${RAW_BASE:-$APP_URL/scripts/telemetry}"
 # name to point here already, and a wrong record is far cheaper to find now
 # than after a failed certificate order has burned a rate limit.
 say "Checking DNS"
-MY_IP=$(curl -fsS -H 'Metadata-Flavor: Google' \
+if [ -n "${SKIP_DNS_CHECK:-}" ]; then MY_IP="(checked already)"
+else MY_IP=$(curl -fsS -H 'Metadata-Flavor: Google' \
   http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip \
   2>/dev/null || curl -fsS https://api.ipify.org)
+fi
 RESOLVED=$(getent hosts "$TELEMETRY_HOST" | awk '{print $1}' | head -1 || true)
 echo "  this box:  $MY_IP"
 echo "  $TELEMETRY_HOST: ${RESOLVED:-(does not resolve)}"
-if [ "$RESOLVED" != "$MY_IP" ]; then
+# The one-server setup (scripts/setup/server.sh) has checked public DNS itself
+# and points these names at this box directly.
+if [ -z "${SKIP_DNS_CHECK:-}" ] && [ "$RESOLVED" != "$MY_IP" ]; then
   die "$TELEMETRY_HOST does not point at this machine.
   Add an A record for '$TELEMETRY_HOST' -> $MY_IP in Cloudflare, set to
   'DNS only' (grey cloud, NOT proxied — the proxy terminates TLS and the
@@ -186,8 +190,8 @@ say "fleet-telemetry configuration"
 mkdir -p "$CONF_DIR"
 cat > "$CONF_DIR/config.json" <<EOF
 {
-  "host": "0.0.0.0",
-  "port": 443,
+  "host": "${FT_LISTEN:-0.0.0.0}",
+  "port": ${FT_PORT:-443},
   "log_level": "info",
   "namespace": "tesla",
   "transmit_decoded_records": true,

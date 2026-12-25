@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EV Analyzer – Quick Setup</title>
+<style>
+  @page { size: A4; margin: 15mm 15mm 16mm 15mm; }
+  :root { --ink:#16202b; --muted:#5b6876; --line:#d9e0e7; --accent:#0a84c6; --soft:#f2f6f9; }
+  * { box-sizing: border-box; }
+  body { font: 11pt/1.55 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: var(--ink); margin: 0; }
+  h1 { font-size: 24pt; margin: 0 0 2px; }
+  h2 { font-size: 15pt; margin: 20px 0 8px; break-after: avoid; }
+  p { margin: 4px 0 8px; }
+  ol, ul { margin: 4px 0 8px; padding-left: 22px; }
+  li { margin: 3px 0; }
+  .sub { color: var(--muted); font-size: 12pt; margin-bottom: 12px; }
+  .mono { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 9.5pt; background: var(--soft); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+  pre { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 9.5pt; background: #0f1720; color: #e6edf3; padding: 9px 11px; border-radius: 6px; white-space: pre-wrap; word-break: break-all; margin: 6px 0 8px; }
+  .box { border: 1px solid var(--line); border-radius: 10px; padding: 10px 13px; margin: 10px 0; break-inside: avoid; }
+  .tip { background: #eef7fd; border-color: #bfe0f3; }
+  .warn { background: #fff7ed; border-color: #f5d0a9; }
+  .ok { background: #f0fdf4; border-color: #bbf7d0; }
+  .box b.t { display: block; margin-bottom: 2px; font-size: 11.5pt; }
+  .card { border: 1px solid var(--line); border-left: 6px solid var(--accent); border-radius: 10px; padding: 10px 14px 6px; margin: 14px 0; break-inside: avoid; }
+  .card h3 { margin: 0 0 2px; font-size: 13.5pt; display: flex; align-items: center; gap: 8px; }
+  .num { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 12pt; display: inline-flex; align-items: center; justify-content: center; }
+  .meta { color: var(--muted); font-size: 9.5pt; margin: 0 0 6px; }
+  .done { color: #15803d; font-weight: 600; font-size: 10pt; margin: 4px 0 6px; }
+  .road { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0 12px; }
+  .road div { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 8px; text-align: center; font-size: 10pt; }
+  .road b { display: block; font-size: 18pt; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 10.5pt; break-inside: avoid; }
+  th, td { text-align: left; border: 1px solid var(--line); padding: 7px 8px; vertical-align: top; }
+  th { background: var(--soft); }
+  td.blank { height: 40px; }
+  .pb { break-before: page; }
+  .small { font-size: 9.5pt; color: var(--muted); }
+  /* On a phone or computer screen (the print layout above is for the PDF). */
+  @media screen {
+    body { max-width: 760px; margin: 0 auto; padding: 16px 16px 40px; background: #fff; }
+    .pb { break-before: auto; }
+    .pdf-link { display: inline-block; margin: 0 0 12px; padding: 7px 12px; border-radius: 8px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
+  }
+  @media print { .pdf-link { display: none; } }
+  @media screen and (max-width: 560px) {
+    .road { grid-template-columns: 1fr 1fr; }
+    body { font-size: 15px; }
+  }
+</style>
+</head>
+<body>
+
+<h1>⚡ EV Analyzer</h1>
+<div class="sub"><b>Quick setup</b>: your own app that records every drive and charge of your Tesla by itself.</div>
+<a class="pdf-link" href="quick-setup.pdf" download="EV Analyzer - Quick Setup.pdf">⬇ Download as PDF</a>
+
+<div class="box tip">
+  <b class="t">Not sure yet? Look around first</b>
+  Open <span class="mono">chuahph.github.io/EV-Analyzer</span>. It shows sample data and a 4-minute video.
+</div>
+
+<ul>
+  <li><b>Time:</b> about 25 minutes, once. A <b>computer</b> is easier for steps 1 to 4, then your phone.</li>
+  <li><b>Accounts:</b> Cloudflare, Google and your normal Tesla login. Nothing else.</li>
+  <li><b>Cost:</b> the web name, about <b>RM 10–20 a year</b>. The server itself is in Google's free range, but Google may charge about <b>US$3.65 a month</b> for its internet address. You'll get an email if anything is charged.</li>
+  <li><b>Private:</b> it runs on your own server. Your trips are not shared with anyone.</li>
+</ul>
+
+<table>
+  <tr><th style="width:42%">Write down as you go. Keep it private</th><th>Yours</th></tr>
+  <tr><td>Your web name, e.g. my-ev.xyz (step 1)</td><td class="blank"></td></tr>
+  <tr><td>Tesla Client ID and Client Secret (step 2)</td><td class="blank"></td></tr>
+  <tr><td>App passcode, your choice (step 3)</td><td class="blank"></td></tr>
+</table>
+
+<div class="card">
+  <h3><span class="num">1</span> Buy a web name</h3>
+  <p class="meta">5 minutes · about RM 10–20 a year</p>
+  <ol>
+    <li>Go to <b>dash.cloudflare.com</b> and sign up.</li>
+    <li><b>Domain Registration → Register Domains</b>. Search a name ending in <b>.xyz</b> and buy it.</li>
+  </ol>
+  <p class="small">Below, <b>my-ev.xyz</b> stands for your web name.</p>
+</div>
+
+<div class="card">
+  <h3><span class="num">2</span> Ask Tesla for access</h3>
+  <p class="meta">10 minutes · free</p>
+  <ol>
+    <li>Go to <b>developer.tesla.com</b>, sign in with your normal Tesla login and <b>create a new app</b>.</li>
+    <li>Enter these, with your own web name:
+      <ul>
+        <li>Allowed Origin: <span class="mono">https://my-ev.xyz</span></li>
+        <li>Redirect URI: <span class="mono">https://my-ev.xyz/api/link/oauth/callback</span></li>
+      </ul></li>
+    <li>Permissions: tick <b>Vehicle Information</b>, <b>Vehicle Location</b> and <b>Vehicle Commands</b>.</li>
+    <li>Write down the <b>Client ID</b> and <b>Client Secret</b>.</li>
+  </ol>
+</div>
+
+<div class="card">
+  <h3><span class="num">3</span> Paste one line in Google Cloud</h3>
+  <p class="meta">5 minutes, then it works by itself</p>
+  <ol>
+    <li>Go to <b>console.cloud.google.com</b>, sign in, accept the terms and add a card under <b>Billing</b>.</li>
+    <li>Open <b>shell.cloud.google.com</b>. A black window opens.</li>
+    <li>Paste this line and press Enter. If Google asks to <b>Authorize</b>, accept.
+<pre>bash &lt;(curl -sL https://chuahph.github.io/EV-Analyzer/setup)</pre></li>
+    <li>Answer four questions: your web name, the Client ID, the Client Secret, and a passcode you make up. The secret stays hidden as you paste it.</li>
+  </ol>
+  <p class="small">If anything stops, read the red line, fix it, and paste the same line again. It remembers your answers and carries on.</p>
+</div>
+
+<div class="card">
+  <h3><span class="num">4</span> Point your web name at the server</h3>
+  <p class="meta">2 minutes, then about 10 minutes of waiting</p>
+  <ol>
+    <li>The black window shows <b>two records</b>. In Cloudflare open your web name → <b>DNS → Records → Add record</b> and add both:
+      type <b>A</b>, name <b>@</b>, and type <b>A</b>, name <b>telemetry</b>, each with the address it shows.</li>
+    <li>For both, turn the <b>orange cloud off</b> so it is grey ("DNS only").</li>
+    <li>Leave the black window open. It carries on by itself until it says <b>Done</b>.</li>
+  </ol>
+</div>
+
+<div class="card">
+  <h3><span class="num">5</span> Connect your car</h3>
+  <p class="meta">3 minutes · on your phone</p>
+  <ol>
+    <li>Open <b>https://my-ev.xyz</b> in Safari and enter your passcode.</li>
+    <li>Follow the checklist: <b>Sign in with Tesla</b>, then <b>Approve in the Tesla app</b>. The rest happens by itself, and each line turns to ✓.</li>
+    <li>Tap <b>Share → Add to Home Screen</b>. 🎉 Go for a drive.</li>
+  </ol>
+</div>
+
+<div class="box warn">
+  <b class="t">Once, before 90 days: keep the server on</b>
+  A new Google account starts as a trial, and Google switches the server off when it ends. Go to <b>console.cloud.google.com/billing</b> and tap <b>Upgrade</b> (or <b>Activate full account</b>). The free range stays free.
+</div>
+
+<h2>If something goes wrong</h2>
+<table>
+  <tr><th style="width:42%">You see</th><th>Do this</th></tr>
+  <tr><td>It keeps waiting for the two records</td><td>Check both in Cloudflare: the same address as shown, and a <b>grey</b> cloud.</td></tr>
+  <tr><td>"Tesla did not accept this app's registration"</td><td>Check the two addresses in step 2. If the ID or secret was mistyped, paste the line from step 3 again and enter them again.</td></tr>
+  <tr><td>"Approve the key" does not turn to ✓</td><td>Do it on the phone that has the Tesla app, next to the car, with your key card at hand.</td></tr>
+  <tr><td>"First data from the car" takes long</td><td>Unlock the car or open the Tesla app to wake it, then tap <b>Try again now</b>.</td></tr>
+  <tr><td>You closed the black window</td><td>Open shell.cloud.google.com and paste the same line again.</td></tr>
+</table>
+
+<div class="box ok">
+  <b class="t">It looks after itself</b>
+  It updates at night, goes back to the old version if a new one does not start, and keeps 7 daily copies of your trips on the server. For a copy of your own, use <b>Export all data</b> in the app now and then.
+</div>
+
+</body>
+</html>
