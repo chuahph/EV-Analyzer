@@ -3958,3 +3958,6 @@ body.load-empty #score-banner, body.load-empty #kpis ~ * { display: none !import
 .gs-table td:not(:first-child) { color: var(--text); }
 .gs-term { margin: 0; font: 11.5px/1.65 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: #c9d3dd; }
 .gs-term b { color: #67e8f9; font-weight: 600; } .gs-term i { color: var(--muted); }
+.guide-old p, .guide-old li { font-size: 13px; line-height: 1.55; color: var(--muted); }
+.guide-old ol { padding-left: 20px; }
+.guide-old .gs-pre { white-space: pre-wrap; overflow-wrap: anywhere; }

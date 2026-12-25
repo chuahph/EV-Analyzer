@@ -235,13 +235,23 @@
 
       <!-- The app tour: made-up data, loaded only when played. -->
       <div class="guide-easy guide-tour">
-        <strong>🎬 See what the app does (4 min)</strong>
+        <strong>🎬 See what the app does (5 min)</strong>
         A tour of the main features, with voice and subtitles. It uses made-up data.
         <video id="tour-video" controls playsinline preload="none" width="1280" height="720"
-               poster="/static/docs/app-tour.jpg?v=2" src="/static/docs/app-tour.mp4?v=2"
+               poster="/static/docs/app-tour.jpg?v=3" src="/static/docs/app-tour.mp4?v=3"
                aria-label="EV Analyzer app tour"></video>
         <div class="guide-easy-links">
-          <a class="btn" href="/static/docs/app-tour.mp4?v=2" target="_blank" rel="noopener" download="EV Analyzer - App Tour.mp4">⬇ Video (9 MB)</a>
+          <a class="btn" href="/static/docs/app-tour.mp4?v=3" target="_blank" rel="noopener" download="EV Analyzer - App Tour.mp4">⬇ Video (10 MB)</a>
+        </div>
+      </div>
+
+      <!-- The whole app in flow charts: written by scripts/build_flow.py. -->
+      <div class="guide-easy">
+        <strong>🧭 How it works, in charts</strong>
+        What connects to what, and how a drive becomes a trip, its energy and its cost.
+        <div class="guide-easy-links" style="margin-top:8px">
+          <a class="btn" href="/static/docs/how-it-works.html" target="_blank" rel="noopener">📖 Open the charts</a>
+          <a class="btn" href="/static/docs/how-it-works.pdf" target="_blank" rel="noopener" download="EV Analyzer - How it works.pdf">⬇ PDF</a>
         </div>
       </div>
 
@@ -249,8 +259,8 @@
            steps as app/static/docs/quick-setup.html; change both, and
            regenerate its PDF from the HTML. -->
       <div class="guide-easy-links guide-quick">
-        <a class="btn btn-accent" href="/static/docs/quick-setup.html" target="_blank" rel="noopener">📖 Open as a page</a>
-        <a class="btn" href="/static/docs/quick-setup.pdf" target="_blank" rel="noopener" download="EV Analyzer - Quick Setup.pdf">⬇ PDF to share</a>
+        <a class="btn btn-accent" href="/static/docs/quick-setup.html" target="_blank" rel="noopener">📖 Setup guide as a page</a>
+        <a class="btn" href="/static/docs/quick-setup.pdf" target="_blank" rel="noopener" download="EV Analyzer - Quick Setup.pdf">⬇ Setup PDF to share</a>
       </div>
       <div class="guide-flow">
         Your car <strong>streams</strong> each drive and charge → <strong>your own small server</strong>
@@ -357,6 +367,12 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
         of your own, use <strong>Export all data</strong> now and then. If trips ever stop coming, open
         <code>https://my-ev.xyz/setup</code> and tap <strong>Send the car its settings again</strong>.
       </p>
+      <p class="guide-tip">
+        🔧 <strong>If you want to look yourself:</strong> in Google Cloud open <strong>Compute Engine → VM
+        instances → SSH</strong> on your server and type <code>sudo ev status</code> (is all well?),
+        <code>sudo ev update</code> (get the new version now) or <code>sudo ev logs</code> (what went wrong).
+        A page that says <strong>502</strong> for a few minutes is an update under way.
+      </p>
 
       <h3 class="guide-h">Extra</h3>
       <ol class="guide-steps">
@@ -370,13 +386,6 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
                 <strong>Google's</strong>, with <strong>live traffic</strong>, and with a Map ID it
                 <strong>turns with the car</strong> so the road ahead is always up, like the car's
                 screen. About 10 minutes, on a phone or computer.</p>
-              <p class="gs-note gs-note-info">📡 <strong>On Render, with a car server set up before November
-                2026:</strong> the car must send its navigation, so update the bridge and re-send the car's
-                configuration once, on the car server:<br>
-                <code>sudo curl -sL https://&lt;your-app&gt;/scripts/telemetry/bridge.py -o /opt/tesla-bridge/bridge.py &amp;&amp; sudo systemctl restart tesla-bridge</code><br>
-                <code>curl -sL https://&lt;your-app&gt;/car -o c.sh &amp;&amp; sudo bash c.sh</code><br>
-                Then <code>https://&lt;your-app&gt;/api/telemetry/config</code> should show
-                <code>"synced": true</code> and <code>RouteLine</code> under <code>intervals</code>.</p>
               <p><strong>A · Turn on the Maps JavaScript API</strong></p>
               <ol>
                 <li>Open <strong>console.cloud.google.com</strong> (the same Google account as
@@ -425,9 +434,6 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
                   <strong>shell.cloud.google.com</strong> and paste this. It asks for the key and the
                   Map ID.
                   <span class="gs-paste"><code>bash &lt;(curl -sL https://chuahph.github.io/EV-Analyzer/setup) map</code><button type="button" class="btn btn-mini" data-copy-line>Copy</button></span></li>
-                <li><strong>On Render:</strong> your service → <strong>Environment</strong> → add
-                  <code>GOOGLE_MAPS_KEY</code> = the <code>AIza…</code> key, and
-                  <code>GOOGLE_MAPS_MAP_ID</code> = the Map ID → <strong>Save Changes</strong>.</li>
                 <li>Check <code>https://&lt;your-app&gt;/api/map-config</code>: it should show your
                   key, <code>"traffic": true</code> and <code>"heading_up": true</code>.</li>
                 <li>Open the dashboard, turn the phone sideways → <strong>Live</strong> → swipe to
@@ -440,8 +446,7 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
                 either, the free Saver map is used, turned the same way.</p>
               <p class="gs-note gs-note-warn">🧭 <strong>No blue route line?</strong> With a
                 destination set in the car, open <code>https://&lt;your-app&gt;/api/live/route</code>.
-                <em>"no RouteLine from the car"</em> means the car hasn't sent its route yet (check
-                the 📡 note above; after a redeploy, set the destination again). A list of
+                <em>"no RouteLine from the car"</em> means the car hasn't sent its route yet (open <code>https://&lt;your-app&gt;/setup</code>, tap <strong>Send the car its settings again</strong>, then set the destination again). A list of
                 <code>points</code> means it's working.</p>
             </div>
           </details>
@@ -456,503 +461,27 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
       </p>
 
       <details class="guide-old">
-        <summary>The longer way: the app on Render, 9 steps, about an hour</summary>
-        <p class="modal-sub">For copies already set up this way, which keep working as they are, or if
-          you prefer not to have the app on your own server. Do the steps in order: Step 5 comes
-          before you first sign in (Step 6).</p>
-      <!-- The easy version: the same setup in 11 plain steps, as a page and a
-           PDF to read on the side or share (app/static/docs/easy-setup.*;
-           regenerate the PDF from the HTML when either changes). -->
-      <div class="guide-easy">
-        <strong>📄 In plain words</strong>
-        The app on Render in 11 short steps, with a sheet to write
-        down your passwords and addresses as you go. Open it beside this guide,
-        or send it to a friend.
-        <ol>
-          <li><b>GitHub</b>: get your own copy of the app</li>
-          <li><b>Supabase</b>: the free database for your trips</li>
-          <li><b>Render</b>: put your app online</li>
-          <li><b>Cloudflare</b>: buy a web name (~RM 10–20 a year)</li>
-          <li><b>Tesla Developer</b>: allow the app to read your car</li>
-          <li><b>Google Cloud</b>: make the small car server</li>
-          <li>Install the car server and publish your key</li>
-          <li>Sign in with Tesla and pair your car</li>
-          <li>Tell the car to start sending</li>
-          <li><b>cron-job.org</b>: the 30-minute keep-alive check</li>
-          <li>Add the app to your iPhone's Home Screen</li>
-        </ol>
-        <div class="guide-easy-links">
-          <a class="btn btn-accent" href="/static/docs/easy-setup.html" target="_blank" rel="noopener">📖 Open easy guide</a>
-          <a class="btn" href="/static/docs/easy-setup.pdf" target="_blank" rel="noopener" download="EV Analyzer - Easy Setup.pdf">⬇ PDF</a>
-        </div>
-        <p class="small-note">Its step numbers differ from the detailed steps below
-          (the web name comes before the Tesla step there). Both lead to the same setup.</p>
-      </div>
-
-      <div class="guide-flow">
-        Your EV <strong>streams</strong> each drive and charge → a small relay server
-        you run (Google Cloud, free) → <strong>your copy of this app</strong> (hosted on
-        Render) → history saved in a database (Supabase) → you view it here.
-      </div>
-
-      <p class="guide-tip">
-        ✏️ <strong>Use your own names.</strong> Wherever a step shows
-        <code>&lt;your-app&gt;</code>, put your app's address (the <code>…onrender.com</code>
-        address Render gives you in Step 3, or your own domain if you point one at it);
-        <code>&lt;yourdomain&gt;</code> is the domain you buy in Step 5, and
-        <code>YOUR_SYNC_KEY</code> the key you make up in Step 3. Names marked
-        <em>e.g.</em> — like <code>alexev.xyz</code>, <code>tesla-key</code> or
-        <code>EV Analyzer map</code> — are examples: choose your own. Never copy an example
-        password, passcode or key.
-      </p>
-
-      <ol class="guide-steps">
-        <li>
-          <details>
-            <summary><span class="gs-num">1</span> 🍴 Fork the code to your own GitHub</summary>
-            <div class="gs-body">
-              <p><strong>Why:</strong> Render builds the app from a GitHub repository. Forking
-                makes your <em>own</em> copy of the code under your account, so your deployment
-                is fully independent — it keeps working no matter what happens to the original.</p>
-              <ol>
-                <li>You'll need a free <strong>GitHub</strong> account — the same login also
-                  signs you into Render and Supabase later. Open <strong>github.com</strong> → Sign up.</li>
-                <li>Open the EV Analyzer repository and tap <strong>Fork</strong> (top-right)
-                  → <strong>Create fork</strong>. That copies it into <em>your</em> GitHub.</li>
-                <li>Done — you now own a copy at
-                  <code>github.com/&lt;you&gt;/EV-Analyzer</code>. You'll point Render at
-                  <strong>this fork</strong> in Step 3.</li>
-              </ol>
-              <p class="gs-note gs-note-info">🔄 <strong>Keeping your copy up to date.</strong>
-                A fork is a snapshot — it doesn't change on its own when the original app is
-                improved. To pull in the latest version, open your fork on GitHub and tap
-                <strong>Sync fork → Update branch</strong> (one click). Because Render is
-                connected to your fork, it then <strong>redeploys automatically</strong>. Your
-                logged data in Supabase is untouched by an update, so it's safe to do anytime.</p>
-              <p class="gs-note">🤖 <strong>Prefer fully hands-off updates?</strong> Your fork
-                includes a ready-made <strong>“Sync fork with upstream”</strong> action. Just
-                enable it once: open your fork's <strong>Actions</strong> tab →
-                <strong>“I understand… enable them”</strong>. From then on it checks hourly and
-                auto-syncs your fork whenever the original changes — and Render redeploys on its
-                own. No clicks needed after that. If it ever shows as paused in the Actions tab
-                (GitHub pauses scheduled actions in repos it sees as idle), tap
-                <strong>Enable workflow</strong> again.</p>
-              <p class="gs-note gs-note-warn">📡 <strong>When an update changes what the car
-                streams.</strong> Most updates need nothing from you. A few change which car
-                fields are streamed, or how often (for example the 10-second lock state).
-                Those only reach the car when you re-run the Step 7 command on your relay
-                server; the update's notes say when.</p>
-              <p class="gs-note">🛠️ <strong>If Render ever stops redeploying</strong> after a
-                sync, add your service's Deploy Hook as a repository secret named
-                <code>RENDER_DEPLOY_HOOK_URL</code> (Render → service → Settings → Deploy Hook;
-                GitHub → Settings → Secrets and variables → Actions). The included
-                <strong>“Deploy to Render”</strong> action then triggers the deploy itself.</p>
-            </div>
-          </details>
-        </li>
-
-        <li>
-          <details>
-            <summary><span class="gs-num">2</span> 🗄️ Supabase — a free database that never expires</summary>
-            <div class="gs-body">
-              <p><strong>Why:</strong> the free Render server (Step 3) forgets everything each
-                time it sleeps. Supabase stores your drives and charges permanently — its free
-                tier doesn't expire after 30 days like most others, and (unlike some
-                alternatives) it doesn't meter compute hours either, so the app can use it
-                around the clock for free. It only pauses a project after 7 days with
-                <em>zero</em> database activity — the cron in Step 8 makes that a non-issue.</p>
-              <ol>
-                <li>Open <strong>supabase.com</strong> → <strong>Sign up with GitHub</strong>.</li>
-                <li><strong>New project</strong> (any name, pick the region closest to you) →
-                  set a database password and save it somewhere — you'll need it below.</li>
-                <li>Tap <strong>Connect</strong> (top of the project page) →
-                  <strong>Connection string</strong>, and set the method to
-                  <strong>Session pooler</strong> (port <code>5432</code>) — <em>not</em>
-                  "Direct connection". Render only supports IPv4, and Supabase's direct
-                  connection is IPv6-only; the Session pooler works over IPv4. Its user name
-                  looks like <code>postgres.&lt;project-ref&gt;</code> — keep it exactly as
-                  shown.</li>
-                <li>Fill in your real password in place of <code>[YOUR-PASSWORD]</code>. If the
-                  password contains <code>@ : / ? #</code> or <code>%</code>, percent-encode just
-                  that character (e.g. <code>@</code> → <code>%40</code>) — an unescaped special
-                  character there breaks the connection string and the app won't start. Keep the
-                  finished string handy for Step 3.</li>
-              </ol>
-            </div>
-          </details>
-        </li>
-
-        <li>
-          <details>
-            <summary><span class="gs-num">3</span> ☁️ Render — host your own copy</summary>
-            <div class="gs-body">
-              <p><strong>Why:</strong> this puts the app on the internet so your phone can open
-                it and it can talk to Tesla. The free plan <em>sleeps</em> after ~15 min idle —
-                that's the brief <strong>“reloading / spinning” screen</strong> you sometimes
-                see; it wakes again in about 30–60 seconds.</p>
-              <ol>
-                <li>Open <strong>render.com</strong> → <strong>Sign up with GitHub</strong>
-                  (use the account you forked with in Step 1).</li>
-                <li><strong>New → Blueprint</strong>, then choose <strong>your fork</strong>
-                  (<code>&lt;you&gt;/EV-Analyzer</code>). Render reads the included
-                  <code>render.yaml</code> automatically.</li>
-                <li>Render will prompt you to fill a few secrets:
-                  <ul>
-                    <li><code>DATABASE_URL</code> — paste your Supabase Session pooler string
-                      from Step 2.</li>
-                    <li><code>APP_PASSCODE</code> — any passcode you like; the app asks for it
-                      so only you can open your dashboard.</li>
-                    <li><code>SYNC_KEY</code> — any long secret word. The relay server
-                      (Step 5) and the watchdog cron (Step 8) use it to talk to your app, so keep it
-                      handy.</li>
-                    <li><code>TESLA_CLIENT_ID</code> / <code>TESLA_CLIENT_SECRET</code> — leave
-                      blank for now; you'll get these in Step 4 and add them after.</li>
-                  </ul>
-                </li>
-                <li>Deploy. You'll get a public address like
-                  <code>https://ev-drive-analyzer.onrender.com</code>. Note it down — you'll
-                  reuse it in Step 4.</li>
-              </ol>
-              <p class="gs-note gs-note-warn">🌐 <strong>Decide now: which domain Tesla
-                registers.</strong> Tesla only streams to a relay whose name sits under the domain
-                registered for your app. Your relay will be <code>telemetry.&lt;yourdomain&gt;</code>
-                (Step 5), so the registered domain must be <code>&lt;yourdomain&gt;</code>, not
-                <code>onrender.com</code>. Otherwise Step 7 fails with "hostname domain does not
-                match with partner account". Two ways:</p>
-              <ul>
-                <li><strong>A · Your app on your own domain.</strong> Only if your Render service
-                  shows <strong>Settings → Custom Domains</strong> (free services may not). Add e.g.
-                  <code>app.&lt;yourdomain&gt;</code>, create the DNS record Render shows, and use
-                  that address everywhere below.</li>
-                <li><strong>B · Keep the <code>onrender.com</code> address</strong> (works on the
-                  free plan). In Render → <strong>Environment</strong> add
-                  <code>TESLA_PARTNER_DOMAIN</code> = <code>&lt;yourdomain&gt;</code> (e.g.
-                  <code>alexev.xyz</code>), then follow <strong>5f</strong> after Step 5 so that
-                  domain serves your public key.</li>
-              </ul>
-            </div>
-          </details>
-        </li>
-
-        <li>
-          <details>
-            <summary><span class="gs-num">4</span> 🔑 Tesla Developer account — permission to read your car</summary>
-            <div class="gs-body">
-              <p><strong>Why:</strong> Tesla only lets an officially-registered app use the
-                “Sign in with Tesla” button. This step creates that registration.</p>
-              <ol>
-                <li>Open <strong>developer.tesla.com</strong> and sign in with your normal
-                  Tesla account. Create a new <strong>App</strong>.</li>
-                <li>Fill the app details using your Render address from Step 3:
-                  <ul>
-                    <li><strong>Allowed Origin:</strong>
-                      <code>https://ev-drive-analyzer.onrender.com</code></li>
-                    <li><strong>Redirect / Callback URI:</strong>
-                      <code>https://ev-drive-analyzer.onrender.com/api/link/oauth/callback</code></li>
-                    <li><strong>Scopes</strong> — tick these permissions (see the note below
-                      for what each one does).</li>
-                  </ul>
-                </li>
-                <li>Copy the <strong>Client ID</strong> and <strong>Client Secret</strong>. In
-                  Render, open your service → <strong>Environment</strong>, paste them into
-                  <code>TESLA_CLIENT_ID</code> / <code>TESLA_CLIENT_SECRET</code>, and let it
-                  redeploy.</li>
-              </ol>
-              <p class="gs-note gs-note-info">🔓 <strong>Which scopes to tick.</strong>
-                In the developer portal's permission list, enable these — they're what the app
-                actually uses:</p>
-              <ul class="gs-scopes">
-                <li><strong>Vehicle Information</strong> <span class="gs-code">vehicle_device_data</span>
-                  — <em>required.</em> Reads drives, battery level, range and charge data — the core
-                  of every chart and KPI.</li>
-                <li><strong>Vehicle Location</strong> <span class="gs-code">vehicle_location</span>
-                  — <em>recommended.</em> Gives trip start/end places and the map-based road
-                  split. Skip it and the app still works, but locations show as blank/coordinates.</li>
-                <li><strong>Vehicle Commands</strong> <span class="gs-code">vehicle_cmds</span>
-                  — <em>recommended.</em> Lets <strong>⟳ Sync</strong> gently wake a sleeping car so
-                  it can report fresh data. Without it, sync only sees the car when it's already awake.</li>
-                <li>You can leave the rest <strong>off</strong> — Vehicle Charging Management, Energy
-                  Products, Profile Information, etc. are not used.</li>
-              </ul>
-              <p class="gs-note gs-note-warn">📝 <strong>Don't see
-                <code>TESLA_CLIENT_ID</code> / <code>TESLA_CLIENT_SECRET</code> in the list?</strong>
-                If you left them blank in Step 3, Render won't have created the rows. Just add them
-                yourself: tap <strong>+ Add Environment Variable</strong>, type the key name exactly
-                (<code>TESLA_CLIENT_ID</code>, then again for <code>TESLA_CLIENT_SECRET</code>),
-                paste each value, and <strong>Save changes</strong> — it redeploys automatically.</p>
-              <p class="gs-note gs-note-info">🌐 <strong>Using option B (TESLA_PARTNER_DOMAIN)?</strong>
-                Add <code>https://&lt;yourdomain&gt;</code> as a second <strong>Allowed
-                Origin</strong>, beside your app's address.</p>
-              <p class="gs-note gs-note-warn">⛔ <strong>Don't sign in to the app yet.</strong>
-                Your first sign-in registers your domain with Tesla, and Tesla reads your
-                <strong>public key</strong> at that moment. That key is made on your relay server
-                in Step 5 — until it is in <code>TESLA_PUBLIC_KEY</code>, your copy still serves
-                the original author's key, and your car will refuse to pair.</p>
-            </div>
-          </details>
-        </li>
-
-        <li>
-          <details>
-            <summary><span class="gs-num">5</span> 📡 Relay server — where your car streams to</summary>
-            <div class="gs-body">
-              <p><strong>Why:</strong> your car records each drive and charge by
-                <em>streaming</em> it, live, to a server with a certificate it trusts (Tesla
-                Fleet Telemetry). That server can't be Render. It's a tiny always-on Linux box
-                that stores nothing: it passes each record to your app. This is what actually
-                logs your trips — the app no longer records trips by polling.</p>
-              <p><strong>5a · Get a domain</strong> (skip if you already own one)</p>
-              <ol>
-                <li>Open <strong>dash.cloudflare.com</strong> → sign up (free plan).</li>
-                <li><strong>Domain Registration → Register Domains</strong>, search for a name,
-                  and buy it. Cheap endings such as <code>.xyz</code> cost a few dollars a
-                  year. Its DNS is then managed in Cloudflare automatically.</li>
-                <li>Already have a domain elsewhere? Keep it. Either add it to Cloudflare
-                  (<strong>Add a domain</strong>, then change the two nameservers at your
-                  registrar to the ones Cloudflare shows), or add the record in 5c at your
-                  registrar's own DNS page instead.</li>
-              </ol>
-
-              <p><strong>5b · Create the server on Google Cloud</strong></p>
-              <ol>
-                <li>Open <strong>console.cloud.google.com</strong>, sign in with a Google
-                  account and set up billing. A card is required even for the free tier.</li>
-                <li><strong>⚠️ Upgrade to a full (pay-as-you-go) account straight away:</strong>
-                  <strong>Billing → Upgrade</strong>. A new account starts on a 90-day free trial,
-                  and when the trial ends Google <strong>stops the server</strong> unless the
-                  account was upgraded, and your car's trips stop arriving. The e2-micro stays
-                  free after upgrading; only usage beyond the free tier is charged.</li>
-                <li>Create a project (any name), then open <strong>Compute Engine</strong> and
-                  tap <strong>Enable</strong> if asked (the first time takes a minute).</li>
-                <li><strong>VM instances → Create instance</strong>, and set:
-                  <ul>
-                    <li><strong>Name:</strong> <code>telemetry</code></li>
-                    <li><strong>Region:</strong> <code>us-central1</code>,
-                      <code>us-west1</code> or <code>us-east1</code> — the free-tier regions.
-                      Distance from you doesn't matter here.</li>
-                    <li><strong>Machine type:</strong> E2 → <strong>e2-micro</strong></li>
-                    <li><strong>OS and storage → Change:</strong> <strong>Ubuntu</strong>,
-                      version <strong>Ubuntu 24.04 LTS (x86/64)</strong>, disk type
-                      <strong>Standard persistent disk</strong>, size <strong>30 GB</strong>
-                      or less.</li>
-                    <li><strong>Networking → Firewall:</strong> tick <strong>Allow HTTP
-                      traffic</strong> <em>and</em> <strong>Allow HTTPS traffic</strong>. The
-                      car connects on 443, and the certificate check needs 80.</li>
-                  </ul>
-                  Then tap <strong>Create</strong>.</li>
-                <li><strong>Fix its address:</strong> <strong>VPC network → IP
-                  addresses</strong>, find the row for <code>telemetry</code>'s external
-                  address → ⋮ → <strong>Promote to static IP address</strong>. Without this the
-                  address changes when the server restarts, and your car can no longer find
-                  it. Note the IP down.</li>
-              </ol>
-              <p class="gs-note gs-note-warn">💳 The free tier covers one e2-micro and its
-                disk. Check <strong>Billing</strong> after the first month in case your
-                account is charged a small amount for the static IP. And if you skipped the
-                upgrade above, do it before day 90: a trial account's server is stopped when
-                the trial ends.</p>
-
-              <p><strong>5c · Point a name at the server</strong></p>
-              <ol>
-                <li>Cloudflare → your domain → <strong>DNS → Records → Add record</strong>.</li>
-                <li>Type <strong>A</strong>, name <code>telemetry</code>, IPv4 address = the
-                  static IP from 5b, and switch <strong>Proxy status</strong> off so it reads
-                  <strong>DNS only</strong> (grey cloud) → <strong>Save</strong>. The orange
-                  proxy breaks the car's secure connection.</li>
-                <li>Your relay is now <code>telemetry.&lt;yourdomain&gt;</code>. It usually works
-                  within a few minutes; the install script checks it before going on.</li>
-              </ol>
-
-              <p><strong>5d · Install the relay</strong></p>
-              <ol>
-                <li>Compute Engine → <strong>VM instances</strong> → tap <strong>SSH</strong>
-                  on the <code>telemetry</code> row. A terminal opens in your browser; approve
-                  the key it asks to add.</li>
-                <li>Run:
-                  <code>curl -sL https://&lt;your-app&gt;/vm -o v.sh &amp;&amp; sudo bash v.sh</code></li>
-                <li>Answer its four questions:
-                  <ul>
-                    <li><strong>Telemetry hostname:</strong> <code>telemetry.&lt;yourdomain&gt;</code>
-                      (no default: type it)</li>
-                    <li><strong>App URL:</strong> your app's address from Step 3. It is offered in
-                      brackets, because the script came from your app; press Enter to accept.</li>
-                    <li><strong>SYNC_KEY:</strong> the same value as in Render. Nothing shows as you
-                      type; afterwards it shows the key's length and last 4 characters, so you can
-                      check them against Render.</li>
-                    <li><strong>Email:</strong> optional, for certificate expiry notices</li>
-                  </ul>
-                  The script and everything it installs come from <em>your own</em> app, so the
-                  relay is built from your fork's code.</li>
-                <li>It takes about five minutes: Docker, a Let's Encrypt certificate, the
-                  Tesla receiver and the bridge to your app. If anything fails it says why.
-                  Fix that and run the same command again; finished steps are skipped.</li>
-              </ol>
-
-              <p><strong>5e · Publish your public key</strong></p>
-              <ol>
-                <li>The script ends with <strong>Done</strong> and a <strong>PUBLIC KEY</strong>
-                  block. See it again any time with
-                  <code>cat /etc/tesla/NEXT-STEPS.txt</code>.</li>
-                <li>Render → your service → <strong>Environment</strong> → <strong>+ Add
-                  Environment Variable</strong>: key <code>TESLA_PUBLIC_KEY</code>, value = that
-                  whole block, from <code>-----BEGIN PUBLIC KEY-----</code> to
-                  <code>-----END PUBLIC KEY-----</code> → <strong>Save changes</strong>.</li>
-                <li>Render redeploys by itself. Before Step 6, check that
-                  <code>&lt;your-app&gt;/.well-known/appspecific/com.tesla.3p.public-key.pem</code>
-                  shows your new key.</li>
-              </ol>
-              <p class="gs-note gs-note-info">🔒 The <em>private</em> key never leaves the
-                server (<code>/etc/tesla/keys</code>). The public half lives in Render's settings,
-                not in your fork, so your fork stays identical to the original and
-                <strong>Sync fork</strong> never touches it.</p>
-
-              <p><strong>5f · Only for option B (TESLA_PARTNER_DOMAIN): serve the key on your
-                domain</strong></p>
-              <ol>
-                <li>Cloudflare → <strong>Workers &amp; Pages → Create → Worker</strong>, name it
-                  e.g. <code>tesla-key</code>, <strong>Deploy</strong>, then <strong>Edit
-                  code</strong> and replace it with (your app's address in the first line):
-                  <pre class="gs-pre">const APP = "https://you-analyzer.onrender.com";
-const KEY = "/.well-known/appspecific/com.tesla.3p.public-key.pem";
-export default {
-  async fetch(req) {
-    if (new URL(req.url).pathname !== KEY) return new Response("", { status: 404 });
-    return fetch(APP + KEY);
-  },
-};</pre>
-                  → <strong>Deploy</strong>.</li>
-                <li>Worker → <strong>Settings → Domains &amp; Routes → Add → Custom
-                  domain</strong>: <code>&lt;yourdomain&gt;</code> (the bare domain).</li>
-                <li>Check that <code>https://&lt;yourdomain&gt;/.well-known/appspecific/com.tesla.3p.public-key.pem</code>
-                  shows the same key as your app.</li>
-              </ol>
-            </div>
-          </details>
-        </li>
-
-        <li>
-          <details>
-            <summary><span class="gs-num">6</span> 🔗 Sign in &amp; pair your car</summary>
-            <div class="gs-body">
-              <ol>
-                <li>Open your app's address and enter your <code>APP_PASSCODE</code>.</li>
-                <li>Tap <strong>🔗 Link Tesla Account → Sign in with Tesla</strong>, then
-                  approve the request on Tesla's page. This also registers your domain with
-                  Tesla, using the key you published in Step 5.</li>
-                <li><strong>Pair the key with your car:</strong> on the phone that has the Tesla
-                  app, open <code>https://tesla.com/_ak/&lt;registered domain&gt;</code>: your
-                  app's address without <code>https://</code> (option A), or
-                  <code>&lt;yourdomain&gt;</code> with option B (e.g.
-                  <code>tesla.com/_ak/alexev.xyz</code>). Approve adding the key. You may be
-                  asked to tap your key card on the car.</li>
-              </ol>
-              <p class="gs-note">🚗🚗 <strong>Have two or more cars on one Tesla account?</strong>
-                You still sign in <strong>just once</strong> — a single Tesla login covers every
-                car on that account. The app finds them all automatically and shows each as a card
-                on the main page; tap one to open its dashboard, and use <strong>← Main</strong> to
-                switch. Each car keeps its own separate trips, charging and battery history. There's
-                nothing extra to set up per car.</p>
-              <p class="gs-note gs-note-warn">🔀 <strong>Cars on different Tesla accounts?</strong>
-                The app follows one account at a time. To switch accounts, use
-                <strong>🔌 Unlink / switch account</strong> on the main page, then Sign in with the
-                other account. Your logged history is kept either way.</p>
-              <p class="gs-note gs-note-info">👥 <strong>Sharing this link with someone?</strong>
-                This is your own single dashboard, not a multi-user app. Anyone you give the
-                Render address <em>and</em> the <code>APP_PASSCODE</code> to will see <strong>your
-                car's real data</strong> — opening it never resets your Tesla login or reverts
-                to demo. To let a friend just explore, send them the public demo instead
-                (<code>chuahph.github.io/EV-Analyzer</code>) or have them use
-                <strong>📁 Load EV Data</strong> with their own Tesla export — both keep their
-                data on their own device, with no access to your car. For their own live
-                analytics, they'd set up their own copy (Steps 1–9).</p>
-            </div>
-          </details>
-        </li>
-
-        <li>
-          <details>
-            <summary><span class="gs-num">7</span> 🚀 Tell your car to stream</summary>
-            <div class="gs-body">
-              <ol>
-                <li>Back in the server's SSH window, run:
-                  <code>curl -sL https://&lt;your-app&gt;/car -o c.sh &amp;&amp; sudo bash c.sh</code>
-                  It signs the streaming settings with your key and sends them to Tesla.
-                  <strong>HTTP 200</strong> and <code>"updated_vehicles": 1</code> mean it was
-                  accepted.</li>
-                <li><code>synced: false</code> at the end is normal — the car picks the settings
-                  up the next time it wakes. Unlock it or open the Tesla app.</li>
-                <li>Check it's working: <code>&lt;your-app&gt;/api/telemetry/config</code> should
-                  show <strong>synced: true</strong>, and <code>/api/telemetry/fields</code> should
-                  list the fields arriving. Your next drive appears in Recent Trips a moment after
-                  you park.</li>
-              </ol>
-              <p class="gs-note gs-note-warn">🧩 <strong>Error 412?</strong> The car rejected the
-                settings — almost always because the key isn't paired. Redo the
-                <code>tesla.com/_ak/…</code> link in Step 6, then run the command again.</p>
-            </div>
-          </details>
-        </li>
-
-        <li>
-          <details>
-            <summary><span class="gs-num">8</span> ⏰ Watchdog cron — required</summary>
-            <div class="gs-body">
-              <p><strong>Why:</strong> trips and charges now arrive by themselves (Step 7), but
-                a one-way stream can't tell you when it has stopped. A regular ping to
-                <code>/api/sync</code> keeps Render awake, checks the car is reachable, and alerts
-                you if the stream goes quiet while the car is awake. Without it, a broken relay
-                goes unnoticed and trips are silently lost.</p>
-              <ol>
-                <li>Open <strong>cron-job.org</strong> (free) → create a free account.</li>
-                <li><strong>Create cronjob</strong> → URL
-                  <code>https://&lt;your-app&gt;/api/sync?key=YOUR_SYNC_KEY</code> (the
-                  <code>SYNC_KEY</code> from Step 3), every <strong>30 minutes</strong>. A dead
-                  stream is then reported within about 20–50 minutes.</li>
-                <li>Under the job's <strong>Advanced</strong> settings, set the
-                  <strong>timeout</strong> to the maximum allowed — waking a sleeping Render
-                  takes 30–60 seconds.</li>
-              </ol>
-              <p class="gs-note">🔋 <strong>Why not more often.</strong> Each tick can read an
-                awake car, and every read is billed by Tesla and resets the car's sleep timer —
-                a tight cron keeps the car awake and draining. It never reads a car that's
-                asleep.</p>
-              <p class="gs-note gs-note-info">😴 <strong>Render sleeping in between is fine.</strong>
-                The free plan sleeps after 15 minutes without a visit. Each watchdog tick wakes
-                it, and so does your car's stream: the relay server holds any records it can't
-                deliver and resends them once the app is up, so nothing is lost. The only cost
-                is a short loading screen when you open the dashboard after a quiet spell.</p>
-              <p class="gs-note gs-note-warn">🤖 <strong>Rather not use a third-party site?</strong>
-                Your fork includes a backup <strong>"Sync car from Tesla"</strong> GitHub Actions
-                workflow. It is scheduled every 15 minutes but does nothing until you add two
-                repository secrets (<strong>Settings → Secrets and variables → Actions</strong>):
-                <code>RENDER_URL</code> = your app address, and <code>SYNC_KEY</code> = the same
-                value from your Render environment. GitHub runs it on a best-effort basis —
-                in practice about hourly — so keep the cron-job.org job as the main watchdog
-                and treat this as a backup.</p>
-              <p class="gs-note">⚡ <strong>Optional: no loading screen.</strong> Add a second
-                cron-job.org job for <code>https://&lt;your-app&gt;/api/ping</code> every 10
-                minutes. It keeps Render awake without touching the database. It uses about
-                744 of Render's 750 free hours a month, so skip it if you run another free
-                Render service.</p>
-            </div>
-          </details>
-        </li>
-
-        <li>
-          <details>
-            <summary><span class="gs-num">9</span> 📲 Install on your iPhone</summary>
-            <div class="gs-body">
-              <ol>
-                <li>Open your app's address in <strong>Safari</strong>.</li>
-                <li>Tap the <strong>Share</strong> button (square with an ↑ arrow).</li>
-                <li>Choose <strong>Add to Home Screen → Add</strong>. It now launches full-screen
-                  from a ⚡ icon, like a native app, and opens even when offline.</li>
-              </ol>
-            </div>
-          </details>
-        </li>
-
-      </ol>
+        <summary>Your copy still runs on Render? Move it to one server (about 30 minutes)</summary>
+          <p>The app and your trips move onto the Google server your car already sends to. After that
+            you no longer need Render, Supabase or cron-job.org. Your web name, Tesla app and the car's
+            key stay the same. <strong>Park the car first.</strong></p>
+          <ol>
+            <li>Tap <strong>Export all data</strong>, and take a screenshot of your records in Cloudflare
+              (your web name → DNS → Records).</li>
+            <li>In Google Cloud open <strong>Compute Engine → VM instances → SSH</strong> on your server and type:
+              <pre class="gs-pre">curl https://&lt;your-app&gt;/move | sudo bash</pre></li>
+            <li>On your phone open <code>https://&lt;your-app&gt;/allow</code> and tap <strong>Allow</strong>. The
+              server fetches your settings by itself, so there is nothing long to type.</li>
+            <li>Wait for <strong>step 5 of 6</strong>, about 10 minutes. Then, in Cloudflare, delete the
+              <code>@</code> record that points to Render and add: type <strong>A</strong>, name <code>@</code>,
+              the address shown, cloud <strong>grey</strong>. Leave <code>telemetry</code> alone.</li>
+            <li>Wait for <strong>Done</strong>, open your web name and tap <strong>Sign in with Tesla</strong>.</li>
+            <li>In Render, <strong>suspend</strong> the service, and turn off the cron-job.org jobs. Keep Render
+              and Supabase for a week before you delete them.</li>
+          </ol>
+          <p><strong>Window closed?</strong> The work goes on. Open it again and type <code>sudo ev-move</code>.
+            <strong>Changed your mind?</strong> Type <code>sudo ev-move back</code>, put the Cloudflare record
+            back from your screenshot and resume Render.</p>
       </details>
 
       <div class="modal-actions">

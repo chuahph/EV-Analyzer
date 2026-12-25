@@ -332,3 +332,20 @@ def test_readings_copied_from_another_server_are_not_the_car_sending(client, box
             state.put(s, state.TELEMETRY_LATEST_KEY, "")
             state.put(s, state.TELEMETRY_SEEN_KEY, "")
             s.commit()
+
+
+def test_the_charts_page_is_what_its_script_writes():
+    # Edited in scripts/build_flow.py, never in the page.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("build_flow", ROOT / "scripts/build_flow.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.OUT.read_text(encoding="utf-8") == mod.PAGE
+
+
+def test_every_guide_file_the_setup_guide_links_to_is_there():
+    import re
+    html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
+    names = set(re.findall(r"/static/docs/([\w.-]+)", html))
+    assert {"quick-setup.html", "how-it-works.html", "app-tour.mp4"} <= names
+    assert [n for n in names if not (ROOT / "app/static/docs" / n).is_file()] == []

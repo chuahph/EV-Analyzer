@@ -51,12 +51,17 @@ bash <(curl -sL https://chuahph.github.io/EV-Analyzer/setup)
 the web server on it; `/setup` in the app walks through signing in and
 approving the key; `ev` on the server handles updates (nightly, going back if a
 new version does not start), backups and sending the car its settings. The
-steps are in [the quick guide](app/static/docs/quick-setup.html). Afterwards the same line with a word at the end does the upkeep: `map` (add a
-Google map key), `status`, `update`. To install
-from a fork: `EV_REPO=https://github.com/you/EV-Analyzer bash <(...)`.
+steps are in [the quick guide](app/static/docs/quick-setup.html), and the whole app is
+drawn as flow charts in [How it works](app/static/docs/how-it-works.html)
+(written by `scripts/build_flow.py`).
 
-The longer way (the app on Render, the receiver on its own box) follows and
-keeps working.
+Afterwards the same line with a word at the end does the upkeep: `map` (add a
+Google map key), `status`, `update`. On the server itself: `sudo ev status`,
+`ev update`, `ev logs`. To install from a fork: `EV_REPO=https://github.com/you/EV-Analyzer bash <(...)`.
+
+Installs with the app on Render and the receiver on its own box keep working,
+and the Render, Supabase and cron sections below are for those. New installs do
+not need them: move an old one with the script below.
 
 ### Moving a Render install onto its receiver box
 
@@ -615,6 +620,9 @@ switch landed in the old database, so dump as close to the switch as you can.
 
 ## Keeping it in sync (cron)
 
+**One-server installs need none of this:** the server runs the check itself every
+30 minutes.
+
 For the hosted deployment (Render), something needs to hit `/api/sync` on a
 timer. **What that tick is for changed with Fleet Telemetry**: the car now
 streams its own trips and charges to the bridge, so the cron no longer logs
@@ -1084,7 +1092,8 @@ app/
   api/routes.py     REST endpoints, promotion, the telemetry ingest
   state.py          Runtime state in the settings table (shadows, staged
                     trips, tick history) — Render's disk is ephemeral, so
-                    anything that must survive a deploy lives in Postgres
+                    anything that must survive a deploy lives in the
+                    database (SQLite on one server, else Postgres)
   models.py         Vehicle / Drive / Charge / BatteryReading / Place / ...
   database.py       Engine, session, additive boot migrations
   config.py         Settings (.env)          tesla_client.py  Fleet API client
@@ -1098,6 +1107,10 @@ app/
   analysis/
     driving.py  charging.py  efficiency.py  battery.py  service.py
     narrative.py  recommendations.py  __init__.py (stats helpers)
+  one_server.py     The /setup checklist      move_out.py  Render -> one server
+scripts/setup/
+  cloud.sh server.sh  Make the server, install everything on it
+  ev  move.sh         Its upkeep, and the move from Render
 scripts/telemetry/
   01-vm-setup.sh    Stand up the receiver on a fresh Ubuntu box
   02-configure-vehicle.sh  Sign and send the field config to the car
@@ -1107,7 +1120,7 @@ scripts/telemetry/
                     The app serves all three itself (/vm, /car and
                     /scripts/telemetry/bridge.py), from the code it runs, so
                     a relay is only ever built from your own fork.
-tests/              pytest suite (587 tests)
+tests/              pytest suite (780 tests)
 ```
 
 ## Tests
