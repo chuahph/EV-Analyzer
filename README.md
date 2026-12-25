@@ -63,13 +63,17 @@ keeps working.
 In the SSH window of the box the car already streams to:
 
 ```bash
-curl -sL https://<your-app>/move -o m.sh && sudo bash m.sh
+curl https://<your-app>/move | sudo bash
 ```
+
+Then open `https://<your-app>/allow` and tap **Allow**: the box fetches the
+app's settings itself, once, so nothing long has to be typed. The work runs on
+its own; if the window closes, `sudo ev-move` shows it again.
 
 It keeps the web name, the Tesla app and the car's key, and copies the history
 (everything but the Tesla sign-in). Nothing changes until the web name points at
 the box; if the last part fails, the receiver is put back. To go back later:
-`sudo bash /root/ev-before-move/back.sh`.
+`sudo ev-move back`.
 
 ## Features
 

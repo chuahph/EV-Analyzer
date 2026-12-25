@@ -224,3 +224,57 @@ def test_the_move_script_is_served_and_keeps_the_code_readable(client):
     # as another user, unable to read it. Only secrets are written under 077.
     bare = [ln for ln in r.text.splitlines() if ln.startswith("umask")]
     assert bare and all(ln.startswith("umask 022") for ln in bare)
+
+
+@pytest.fixture
+def old_app(monkeypatch):
+    """An install on Render, about to hand its settings to its receiver box."""
+    from app import move_out
+    from app.main import app
+    monkeypatch.delenv("EV_ONE_SERVER", raising=False)
+    s = get_settings()
+    for k, v in {"app_passcode": "hello1234", "sync_key": "k" * 48,
+                 "tesla_client_id": "id-1", "tesla_client_secret": "sec-1"}.items():
+        monkeypatch.setattr(s, k, v)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h/db")
+    monkeypatch.setenv("GOOGLE_MAPS_KEY", "AIza1")
+    monkeypatch.setenv("SOME_OTHER_SECRET", "no")
+    monkeypatch.setitem(move_out._allowed, "until", 0.0)
+    init_db()
+    return TestClient(app, follow_redirects=False)
+
+
+def test_the_settings_need_both_the_boxs_key_and_a_tap(old_app):
+    url, key = "/api/move/settings", {"X-Sync-Key": "k" * 48}
+    assert old_app.get(url).status_code == 401
+    assert old_app.get(url + "?key=" + "k" * 48).status_code == 403  # header only
+    assert old_app.get(url, headers=key).status_code == 202
+    # No tap without the passcode, and the passcode alone gets no settings.
+    assert old_app.post("/allow").status_code == 303
+    assert old_app.get(url, headers=key).status_code == 202
+    old_app.post("/login", data={"passcode": "hello1234"})
+    assert "Allow the move" in old_app.get("/allow").text
+    assert "Allowed" in old_app.post("/allow", data={"history": "1"}).text
+    assert old_app.get(url).status_code == 403
+    d = old_app.get(url, headers=key).json()
+    assert d["TESLA_CLIENT_SECRET"] == "sec-1" and d["COPY_FROM"].startswith("postgresql")
+    assert d["extra"]["GOOGLE_MAPS_KEY"] == "AIza1" and "SOME_OTHER_SECRET" not in d["extra"]
+    assert old_app.get(url, headers=key).status_code == 202  # good for one answer
+
+
+def test_the_tap_runs_out_and_can_leave_the_history(old_app, monkeypatch):
+    from app import move_out
+    url, key = "/api/move/settings", {"X-Sync-Key": "k" * 48}
+    old_app.post("/login", data={"passcode": "hello1234"})
+    old_app.post("/allow")
+    assert old_app.get(url, headers=key).json()["COPY_FROM"] == ""
+    old_app.post("/allow")
+    now = move_out.time.monotonic()
+    monkeypatch.setattr(move_out.time, "monotonic", lambda: now + move_out.ALLOWED_SEC + 1)
+    assert old_app.get(url, headers=key).status_code == 202
+
+
+def test_a_short_passcode_is_not_carried_to_the_open_internet(old_app, monkeypatch):
+    monkeypatch.setattr(get_settings(), "app_passcode", "1234")
+    r = old_app.get("/api/move/settings", headers={"X-Sync-Key": "k" * 48})
+    assert r.status_code == 409 and "shorter than 6" in r.json()["detail"]

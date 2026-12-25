@@ -16,7 +16,7 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import one_server
+from . import move_out, one_server
 from .api.routes import router as api_router
 from .collector import seed_demo_if_empty
 from .config import get_settings
@@ -227,7 +227,10 @@ async def _passcode_gate(request: Request, call_next):
                      "/api/fleet-token",
                      # And, on a one-server install, how far the setup is:
                      # whether to send the car its settings yet.
-                     "/api/setup/status")
+                     "/api/setup/status",
+                     # And, when an install on Render moves onto that box, its
+                     # settings: only after a tap on /allow (app/move_out.py).
+                     "/api/move/settings")
         and hmac.compare_digest(
             request.headers.get("x-sync-key") or request.query_params.get("key", ""),
             sync_key)
@@ -445,6 +448,7 @@ def _startup() -> None:
 
 app.include_router(api_router)
 app.include_router(one_server.router)
+app.include_router(move_out.router)
 
 
 @app.exception_handler(StarletteHTTPException)

@@ -3,13 +3,16 @@
 # Move an existing set-up (the app on Render, the receiver on this box) onto
 # this box alone. On the receiver box:
 #
-#   curl -sL https://<your-app>/move -o m.sh && sudo bash m.sh
+#   curl https://<your-app>/move | sudo bash
+#
+# Short enough to type: Google's SSH window cannot paste on a phone. The app's
+# settings come from the app itself once you tap Allow on https://<your-app>/allow.
 #
 # It keeps the web name, the Tesla app and the car's key, so the car needs no
 # new approval. Render and its database are only read, never changed. If the
 # last part fails it puts the receiver back by itself; to go back later:
 #
-#   sudo bash /root/ev-before-move/back.sh
+#   sudo ev-move back
 set -euo pipefail
 REPO=${EV_REPO:-https://github.com/chuahph/EV-Analyzer} BRANCH=${EV_BRANCH:-main}
 SRC=/opt/ev-analyzer ETC=/etc/ev-analyzer BAK=/root/ev-before-move LOG=/var/log/ev-move.log
@@ -17,8 +20,37 @@ b() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 ok() { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 SAFE="Nothing has been changed on your current set-up."
 die() { printf '\n\033[31mSTOPPED: %s\033[0m\n%s\n' "$*" "$SAFE" >&2; exit 1; }
-[ "$(id -u)" -eq 0 ] || die "run it with sudo: sudo bash $0"
-[ -t 0 ] || die "download it first, then run it: it asks questions"
+[ "$(id -u)" -eq 0 ] || die "type sudo before bash"
+
+# The phone's SSH window closes when you look at another app, and would take the
+# move down with it. So the work runs on its own, and this only shows it:
+# "sudo ev-move" picks up the view, also while the app itself is away.
+SHOW=/var/log/ev-move.out ME=/usr/local/bin/ev-move
+if [ "${1:-}" = back ]; then
+  [ -f "$BAK/back.sh" ] || die "there is nothing to go back to"
+  ! systemctl is-active -q ev-move || die "the move is still running; wait for it to end"
+  exec bash "$BAK/back.sh"
+fi
+if [ "${EV_MOVE:-}" != run ]; then
+  if [ -f "$ETC/running" ] && [ -z "${MOVE_AGAIN:-}" ] && [ -s "$SHOW" ] && ! systemctl is-active -q ev-move; then cat "$SHOW"; exit 0; fi
+  if ! systemctl is-active -q ev-move; then
+    [ -r /etc/tesla/bridge.env ] || die "this is not the server your car sends to"
+    # shellcheck disable=SC1091
+    APP=$(. /etc/tesla/bridge.env; echo "${APP_URL%/}")
+    curl -fsS -m 90 "$APP/move" -o "$ME.new" || die "your app at $APP does not answer. Wait a minute, then type:  sudo ev-move"
+    chmod 755 "$ME.new"; mv "$ME.new" "$ME"
+    (umask 077; : > "$SHOW")
+    KEEP=(); for v in EV_REPO EV_BRANCH EV_DOMAIN SERVER_IP MOVE_ANSWERS MOVE_AGAIN; do [ -z "${!v:-}" ] || KEEP+=(-E "$v=${!v}"); done
+    systemctl reset-failed ev-move 2>/dev/null || true
+    systemd-run -q --collect --unit=ev-move -E EV_MOVE=run -E HOME=/root "${KEEP[@]}" \
+      -p StandardOutput=append:$SHOW -p StandardError=append:$SHOW bash $ME </dev/null
+  fi
+  printf '\nIf this window closes, open it again and type:  sudo ev-move\nThe work goes on by itself.\n'
+  tail -n +1 -f "$SHOW" </dev/null & T=$!
+  while systemctl is-active -q ev-move; do sleep 1; done
+  sleep 1; kill "$T" 2>/dev/null || true
+  exit 0
+fi
 trap 'die "something went wrong; the details are in $LOG"' ERR
 # The app's own files must stay readable to the container's user, so only files
 # holding secrets are made private, one by one.
@@ -38,39 +70,41 @@ FREE=$(df --output=avail -BM / | tail -1 | tr -dc 0-9); [ "$FREE" -ge 5000 ] || 
 # approval would not carry over.
 OLDKEY=$(curl -fsS -m 90 "$APP/.well-known/appspecific/com.tesla.3p.public-key.pem" 2>&3 || true)
 MYKEY=$(openssl ec -in /etc/tesla/keys/private-key.pem -pubout 2>/dev/null)
-[ -n "$OLDKEY" ] || die "your app at $APP does not answer. Open it once, wait a minute, then run this again"
+[ -n "$OLDKEY" ] || die "your app at $APP does not answer. Open it once, wait a minute, then type:  sudo ev-move"
 [ "$(tr -d '[:space:]' <<<"$OLDKEY")" = "$(tr -d '[:space:]' <<<"$MYKEY")" ] || die "your app shows another key than this server's; the car would need approving again. Tell the person helping you"
 ok "$DOMAIN, with the key your car already trusts"
 
-b "2 of 6  From Render"
-echo "Open Render > your service > Environment. Copy each value from there."
-ask() {   # ask <variable> <question> <check> <what is wrong> [hidden]
-  local in
-  while :; do
-    if [ -n "${5:-}" ]; then read -rsp "$2: " in; echo; else read -rp "$2: " in; fi
-    in=$(printf '%s' "$in" | tr -d '[:space:]')
-    if [[ "$in" =~ $3 ]]; then printf -v "$1" '%s' "$in"; return; fi
-    echo "  $4"
-  done
-}
-ask TESLA_CLIENT_ID "TESLA_CLIENT_ID" '^[A-Za-z0-9-]{20,}$' "It is longer than that. Copy all of it."
-ask TESLA_CLIENT_SECRET "TESLA_CLIENT_SECRET (hidden as you paste)" '^[[:graph:]]{12,}$' "It is longer than that. Copy all of it." hidden
-ask APP_PASSCODE "APP_PASSCODE (the same one keeps your phone signed in)" '^[^[:space:]]{6,}$' "This server is on the open internet: use 6 characters or more."
-echo
-echo "DATABASE_URL brings your trips, charges, rates, places and photos along."
-ask COPY_FROM "DATABASE_URL (hidden; or just Enter to start empty)" '^(postgres(ql)?://[^[:space:]]+@[^[:space:]]+)?$' "It starts with postgresql:// . Or just press Enter." hidden
-echo
-echo "Any other settings you added there, one per line, like GOOGLE_MAPS_KEY=AIza..."
-echo "Press Enter on an empty line when done."
-EXTRA=""
-while read -rp "  > " line && [ -n "$line" ]; do
-  n=${line%%=*}
-  case "$n" in
-    GOOGLE_MAPS_*|CARTO_KEY|CURRENCY|ENERGY_*|TARIFF_*|PETROL_*|RATED_WH_PER_KM|BATTERY_*|TELEGRAM_*|VAPID_*|LOW_SOC_*|SENTRY_*|INTRUSION_*|WORK_TAG_*|AC_CHARGE_LOSS_PCT|BACKUP_WEBHOOK_URL|REPORT_WEBHOOK_URL|EVENT_WEBHOOK_URL)
-      if [[ "$line" == *=* ]]; then EXTRA+="$line"$'\n'; echo "    $n kept"; else echo "    write it as $n=value"; fi ;;
-    *) echo "    $n is not needed here" ;;
+b "2 of 6  Your settings"
+cat <<EOF
+On your phone open   $APP/allow
+and tap Allow. If it asks for your passcode, enter it, then open that page again.
+Waiting. This goes on by itself.
+EOF
+ANS=$(mktemp /run/ev-move.XXXXXX)   # mktemp makes it private; /run is memory
+trap 'rm -f "$ANS"' EXIT
+for i in $(seq 1 400); do
+  CODE=$(curl -sS -m 90 -H @- -o "$ANS" -w '%{http_code}' "$APP/api/move/settings" <<<"X-Sync-Key: $SYNC_KEY" 2>&3 || true)
+  case "$CODE" in
+    200) break ;;
+    403|401) die "your app does not know this server's key (SYNC_KEY)" ;;
+    409) die "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["detail"])' "$ANS")" ;;
   esac
+  [ "$i" -lt 400 ] || die "nobody tapped Allow. Type  sudo ev-move  when you are ready"
+  sleep 5
 done
+eval "$(python3 - "$ANS" <<'PY'
+import json, shlex, sys
+d = json.load(open(sys.argv[1]))
+for k in ("TESLA_CLIENT_ID", "TESLA_CLIENT_SECRET", "APP_PASSCODE", "COPY_FROM"):
+    print(f"{k}={shlex.quote(d[k])}")
+print("EXTRA=" + shlex.quote("".join(f"{k}={v}\n" for k, v in d["extra"].items())))
+print("NAMES=" + shlex.quote(", ".join(d["extra"])))
+PY
+)"
+rm -f "$ANS"
+[ -n "$TESLA_CLIENT_ID" ] && [ -n "$TESLA_CLIENT_SECRET" ] && [ -n "$APP_PASSCODE" ] || die "your app did not send its settings"
+ok "received${NAMES:+, with $NAMES}"
+[ -n "$COPY_FROM" ] || ok "starting with an empty history"
 
 b "3 of 6  Getting everything ready (about 10 minutes; your app stays up)"
 if [ "$(free -m | awk '/Mem:/{print $2}')" -lt 2048 ] && [ ! -f /swapfile ]; then
@@ -148,10 +182,10 @@ In Cloudflare open $DOMAIN > DNS > Records.
 
 Waiting for it. This goes on by itself.
 EOF
-  for i in $(seq 1 180); do
+  for i in $(seq 1 360); do
     A=$(dns "$DOMAIN" A); A6=$(dns "$DOMAIN" AAAA)
     [ "$A" = "$IP" ] && [ -z "$A6" ] && break
-    [ "$i" -lt 180 ] || die "$DOMAIN still points to '${A:-nothing}${A6:+ and $A6}', not to $IP. Put the record right and run this again, or put it back as it was"
+    [ "$i" -lt 360 ] || die "$DOMAIN still points to '${A:-nothing}${A6:+ and $A6}', not to $IP. Put the record right and type:  sudo ev-move , or put it back as it was"
     sleep 10
   done
 fi
@@ -190,6 +224,6 @@ Now:
   3. At cron-job.org, turn off the jobs for $DOMAIN.
 
 Keep Render and Supabase for a week. To go back before then:
-  sudo bash $BAK/back.sh
+  sudo ev-move back
   then put the Cloudflare record back and resume the service in Render.
 EOF
