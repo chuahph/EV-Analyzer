@@ -51,11 +51,15 @@ wait_for_apt() {
   local waited=0
   while fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock \
         /var/cache/apt/archives/lock >/dev/null 2>&1; do
-    [ "$waited" -eq 0 ] && echo "  waiting for another apt/dpkg to finish..."
+    if [ "$waited" -eq 0 ]; then echo "  waiting for another apt/dpkg to finish..."; fi
     sleep 5
     waited=$((waited + 5))
-    [ "$waited" -ge 300 ] && die "apt has been locked for 5 minutes; try again later"
+    # `if`, not `&&`: a false test as the loop's last word is what the loop,
+    # and so this function, returns, and `set -e` ended the script without a
+    # word right after a successful wait (a real move stopped on it).
+    if [ "$waited" -ge 600 ]; then die "apt has been locked for 10 minutes; try again later"; fi
   done
+  return 0
 }
 
 # ---------------------------------------------------------------- inputs
@@ -142,11 +146,21 @@ fi
 # --------------------------------------------------------------- packages
 say "Installing packages"
 export DEBIAN_FRONTEND=noninteractive
-wait_for_apt
-apt-get update -qq || die "apt-get update failed — see $LOG"
-wait_for_apt
-apt-get install -y -qq docker.io certbot openssl curl jq \
-  python3-zmq python3-requests || die "package install failed — see $LOG"
+PACKAGES=(docker.io certbot openssl curl jq python3-zmq python3-requests)
+have_all() {
+  local p
+  for p in "${PACKAGES[@]}"; do
+    [ "$(dpkg-query -W -f '${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || return 1
+  done
+}
+if have_all; then
+  echo "  all there already"
+else
+  wait_for_apt
+  apt-get update -qq || die "apt-get update failed — see $LOG"
+  wait_for_apt
+  apt-get install -y -qq "${PACKAGES[@]}" || die "package install failed — see $LOG"
+fi
 systemctl enable --now docker
 
 # --------------------------------------------------------------- key pair

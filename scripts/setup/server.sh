@@ -40,8 +40,10 @@ mkdir -p /etc/docker
 [ -f /etc/docker/daemon.json ] || echo '{"mtu":1460,"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"}}' > /etc/docker/daemon.json
 export DEBIAN_FRONTEND=noninteractive
 APT=(apt-get -o DPkg::Lock::Timeout=300 -qq)
-{ "${APT[@]}" update
-  "${APT[@]}" install -y docker.io docker-buildx git curl jq openssl certbot nginx libnginx-mod-stream ca-certificates bind9-dnsutils \
+# Ubuntu updates itself when it likes, and holds apt while it does.
+apt_try() { local i; for i in 1 2 3 4 5 6 7 8; do "${APT[@]}" "$@" && return 0; sleep 15; done; return 1; }
+{ apt_try update
+  apt_try install -y docker.io docker-buildx git curl jq openssl certbot nginx libnginx-mod-stream ca-certificates bind9-dnsutils \
     python3-zmq python3-requests; } >>"$LOG" 2>&1
 systemctl enable --now docker >>"$LOG" 2>&1
 
@@ -178,7 +180,8 @@ printf '%s\n127.0.0.1 %s %s # ev-analyzer\n' "$HOSTS" "$DOMAIN" "$CAR_HOST" > /e
 TELEMETRY_HOST="$CAR_HOST" APP_URL="https://$DOMAIN" SYNC_KEY="$SYNC_KEY" LE_EMAIL="" SKIP_DNS_CHECK=1 \
   FT_LISTEN=127.0.0.1 FT_PORT=8443 RAW_BASE="file://$LIB" \
   bash "$SRC/scripts/telemetry/01-vm-setup.sh" </dev/null >>"$LOG" 2>&1 \
-  || die "the receiver did not start. $(grep -a 'ERROR:' "$LOG" | tail -1)"
+  || { sleep 1; WHY=$(sed -n '/ starting ===$/h;//!H;${x;p}' "$LOG" | grep -a 'ERROR:' | tail -1 || true)
+       die "the receiver did not start. ${WHY:-$(tail -n 3 "$LOG")}"; }
 # Tesla's own build of its signing program; without it the configure script
 # compiles one, which takes this small a server a quarter of an hour.
 if [ ! -x /usr/local/bin/tesla-http-proxy ]; then

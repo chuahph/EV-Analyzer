@@ -278,3 +278,18 @@ def test_a_short_passcode_is_not_carried_to_the_open_internet(old_app, monkeypat
     monkeypatch.setattr(get_settings(), "app_passcode", "1234")
     r = old_app.get("/api/move/settings", headers={"X-Sync-Key": "k" * 48})
     assert r.status_code == 409 and "shorter than 6" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("busy_for", [0, 1, 3])
+def test_waiting_for_ubuntus_own_updates_carries_on_after(busy_for, tmp_path):
+    # It waited, then ended the whole setup without a word: the wait's last
+    # test was false, and under `set -e` that was the script's last step.
+    src = (ROOT / "scripts/telemetry/01-vm-setup.sh").read_text()
+    fn = src[src.index("wait_for_apt() {"):]
+    fn = fn[:fn.index("\n}") + 2]
+    f = tmp_path / "w.sh"
+    f.write_text("set -euo pipefail\nn=0\nfuser() { n=$((n+1)); [ $n -le %d ]; }\n"
+                 "sleep() { :; }\ndie() { echo \"$1\"; exit 1; }\n%s\nwait_for_apt\necho on\n"
+                 % (busy_for, fn))
+    r = subprocess.run(["bash", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.endswith("on\n"), r.stdout + r.stderr

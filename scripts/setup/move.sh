@@ -113,7 +113,9 @@ if [ "$(free -m | awk '/Mem:/{print $2}')" -lt 2048 ] && [ ! -f /swapfile ]; the
 fi
 export DEBIAN_FRONTEND=noninteractive
 APT=(apt-get -o DPkg::Lock::Timeout=300 -qq)
-{ "${APT[@]}" update; "${APT[@]}" install -y git docker-buildx bind9-dnsutils; } >&3 2>&1
+# Ubuntu updates itself when it likes, and holds apt while it does.
+apt_try() { local i; for i in 1 2 3 4 5 6 7 8; do "${APT[@]}" "$@" && return 0; sleep 15; done; return 1; }
+{ apt_try update; apt_try install -y git docker-buildx bind9-dnsutils; } >&3 2>&1
 [ -d "$SRC/.git" ] || git clone -q --depth 1 -b "$BRANCH" "$REPO" "$SRC" >&3 2>&1
 git -C "$SRC" fetch -q --depth 1 origin "$BRANCH" >&3 2>&1; git -C "$SRC" reset -q --hard FETCH_HEAD
 H=$(git -C "$SRC" rev-parse HEAD)
