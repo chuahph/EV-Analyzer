@@ -4305,6 +4305,11 @@ def test_place_lookup_never_caches_its_own_failure():
     r.httpx.get = boom
     try:
         assert r._place_and_area(coords) == (coords, coords)
+        # Not at once: a service that is down held up the dashboard and the
+        # car's own data, 4 s a try, so it is left alone for a while first.
+        assert r._place_and_area(coords) == (coords, coords)
+        assert len(calls) == 1 and r._country_at("5.34, 100.31") is None and len(calls) == 1
+        r._geo_rest_until.clear()
         # The retry is the point: a second visit must try again, not be
         # served the earlier failure out of the cache.
         assert r._place_and_area(coords) == (coords, coords)

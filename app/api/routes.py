@@ -1054,6 +1054,21 @@ _SAME_PLACE_M = 60.0
 _NOMINATIM_MIN_INTERVAL_SEC = 1.0
 _last_nominatim_at = 0.0
 
+# A place-name service that did not answer is left alone this long. Each try
+# waits up to 4 s, a trip needs three, and they are made while the trip is being
+# saved: with the service down, the dashboard took 34 s to open and a batch from
+# the car 27 s. The trip is saved without a name, and _backfill_names asks later.
+GEO_REST_SEC = 120.0
+_geo_rest_until: dict[str, float] = {}
+
+
+def _geo_resting(service: str) -> bool:
+    return time.monotonic() < _geo_rest_until.get(service, 0.0)
+
+
+def _geo_failed(service: str) -> None:
+    _geo_rest_until[service] = time.monotonic() + GEO_REST_SEC
+
 
 def _label_from_google_geocode(data: dict) -> tuple[str, str]:
     """Turn a Google Geocoding API reverse payload into (label, area), in the
@@ -1094,6 +1109,8 @@ def _google_reverse_geocode(lat: str, lon: str, api_key: str) -> tuple[str, str]
     """(label, area) via Google's Geocoding API, or None on any failure/miss
     — the caller falls back to Nominatim, so a bad key or an exhausted quota
     degrades gracefully instead of blocking trip naming."""
+    if _geo_resting("google"):
+        return None
     try:
         resp = httpx.get(
             "https://maps.googleapis.com/maps/api/geocode/json",
@@ -1107,6 +1124,7 @@ def _google_reverse_geocode(lat: str, lon: str, api_key: str) -> tuple[str, str]
         label, area = _label_from_google_geocode(data)
         return (label, area) if label else None
     except Exception:  # noqa: BLE001 — never let naming block trip logging
+        _geo_failed("google")
         return None
 
 
@@ -1477,6 +1495,8 @@ def _place_and_area(coords: str, session: Session | None = None) -> tuple[str, s
     google_result = _google_reverse_geocode(lat, lon, google_key) if google_key else None
     if google_result:
         result = google_result
+    elif _geo_resting("osm"):
+        return coords, coords
     else:
         global _last_nominatim_at
         wait = _NOMINATIM_MIN_INTERVAL_SEC - (time.monotonic() - _last_nominatim_at)
@@ -1500,6 +1520,7 @@ def _place_and_area(coords: str, session: Session | None = None) -> tuple[str, s
             label, area = _label_from_geocode(resp.json())
             result = (label or coords, area or coords)
         except Exception:  # noqa: BLE001 — never let naming block trip logging
+            _geo_failed("osm")
             result = (coords, coords)
     # Cache an ANSWER, never a failure. The fallback returns the coordinates
     # themselves, and storing that made one timeout permanent: every later
@@ -1545,6 +1566,8 @@ def _country_at(coords: str) -> str | None:
     key = (round(lat, 2), round(lon, 2))
     if key in _COUNTRY_CACHE:
         return _COUNTRY_CACHE[key]
+    if _geo_resting("osm"):
+        return None
     global _last_nominatim_at
     wait = _NOMINATIM_MIN_INTERVAL_SEC - (time.monotonic() - _last_nominatim_at)
     if wait > 0:
@@ -1559,6 +1582,7 @@ def _country_at(coords: str) -> str | None:
         resp.raise_for_status()
         code = ((resp.json().get("address") or {}).get("country_code") or "").upper()
     except Exception:  # noqa: BLE001 — a missing prefix, never a failed trip
+        _geo_failed("osm")
         return None
     code = code[:2] if len(code) >= 2 else "??"
     _COUNTRY_CACHE[key] = code
@@ -1694,6 +1718,37 @@ def road_overrides_delete(id: int = Query(...), session: Session = Depends(get_s
     state.put(session, state.ROAD_CITY_OVERRIDES_KEY, _json_mod.dumps(kept))
     roads.set_city_overrides(kept)
     return {"deleted": id, "remaining": len(kept)}
+
+
+_BARE_COORDS = re.compile(r"^-?\d+(\.\d+)?, *-?\d+(\.\d+)?$")
+_NAMELESS: set[str] = set()      # asked and answered: the map has no name there
+
+
+def _backfill_names(session: Session, limit: int = COUNTRY_BACKFILL_PER_TICK) -> int:
+    """Name the last month's trip ends that were saved as bare coordinates,
+    because the place-name service did not answer when the trip was saved."""
+    since = sync_mod.now_local() - timedelta(days=30)
+    done = asked = 0
+    for d in session.scalars(select(Drive).where(Drive.start_time >= since)
+                             .order_by(Drive.start_time.desc())).all():
+        for end in ("start", "end"):
+            coords = getattr(d, f"{end}_coords") or ""
+            if (not coords or coords in _NAMELESS
+                    or not _BARE_COORDS.match((getattr(d, f"{end}_location") or "").strip())):
+                continue
+            if asked >= limit or _geo_resting("osm"):
+                break
+            asked += 1
+            name, area = _place_and_area(coords, session)
+            if name and name != coords:
+                setattr(d, f"{end}_location", name)
+                setattr(d, f"{end}_area", area or "")
+                done += 1
+            elif not _geo_resting("osm"):
+                _NAMELESS.add(coords)
+    if done:
+        session.commit()
+    return done
 
 
 def _backfill_countries(session: Session, limit: int = COUNTRY_BACKFILL_PER_TICK) -> int:
@@ -3067,14 +3122,19 @@ def _relabel_drives(session: Session, ids: list[int] | None) -> dict:
             refreshed.add(coords)
         return _place_and_area(coords, session)
 
+    def _named(coords: str, name: str, area: str) -> tuple[str, str]:
+        # No answer from the service is no reason to lose the name it has.
+        got = _fresh(coords)
+        return (name, area) if got[0] == coords and name else got
+
     for d in session.scalars(query).all():
         if not d.start_coords and not d.end_coords:
             skipped += 1
             continue
         if d.start_coords:
-            d.start_location, d.start_area = _fresh(d.start_coords)
+            d.start_location, d.start_area = _named(d.start_coords, d.start_location, d.start_area)
         if d.end_coords:
-            d.end_location, d.end_area = _fresh(d.end_coords)
+            d.end_location, d.end_area = _named(d.end_coords, d.end_location, d.end_area)
         d.tag = ""
         relabeled += 1
     session.commit()
@@ -6091,6 +6151,7 @@ def sync_now(wake: bool = Query(False), session: Session = Depends(get_session))
         # A few drives' countries at a time, for the matrix code prefix.
         try:
             _backfill_countries(session)
+            _backfill_names(session)
         except Exception:  # noqa: BLE001 — a missing prefix, not a failed tick
             session.rollback()
     # Before anything else, since it needs no network and a failure to reach
@@ -15156,6 +15217,7 @@ def _telemetry_ingest(payload: dict, session: Session):
     readings_written = 0
     closed = 0
     charged = 0
+    arrived = time.time()
     for record in records:
         if not isinstance(record, dict):
             continue
@@ -15446,6 +15508,11 @@ def _telemetry_ingest(payload: dict, session: Session):
                 end_levels.append(end_level)
             was_open = bool(shadow.get("open"))
             finished = sync_mod.advance_shadow(shadow, snap)
+            for machine in (shadow, charge_shadows[vin]):
+                if arrived - ts > sync_mod.SHADOW_QUIET_SEC:
+                    machine["catch"] = round(arrived)   # see sync.catching_up
+                else:
+                    machine.pop("catch", None)
             if finished:
                 finished["vin"] = vin
                 # The trip before this one, if it ended in silence, may be

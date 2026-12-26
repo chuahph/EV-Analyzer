@@ -888,7 +888,7 @@ scripts/telemetry/
                     The app serves all three itself (/vm, /car and
                     /scripts/telemetry/bridge.py), from the code it runs, so
                     a relay is only ever built from your own fork.
-tests/              pytest suite (790 tests)
+tests/              pytest suite (793 tests)
 ```
 
 ## Tests

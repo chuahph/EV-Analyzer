@@ -5587,7 +5587,7 @@ def test_recovering_gaps_on_stored_trips_previews_before_it_writes():
         settings.app_passcode = old_pc
 
 
-def test_the_next_morning_s_departure_pays_back_last_night_s_arrival():
+def test_the_next_morning_s_departure_pays_back_last_night_s_arrival(monkeypatch):
     """Two journeys through the real ingest path, and the metres between them.
 
     The car parks underground, loses signal before it can send ShiftStateP,
@@ -5601,6 +5601,8 @@ def test_the_next_morning_s_departure_pays_back_last_night_s_arrival():
     from a neighbouring one it reached past the newest trip and counted a
     whole journey twice.
     """
+    # Live records, sent here with past times: not a car catching up.
+    monkeypatch.setattr("app.sync.catching_up", lambda shadow, now_ts: False)
     import json as _json
     import time as _time
 
@@ -5767,13 +5769,15 @@ def test_a_whole_drive_through_the_real_ingest_path():
         settings.app_passcode = old_pc
 
 
-def test_carpark_blackout_and_replay_end_to_end():
+def test_carpark_blackout_and_replay_end_to_end(monkeypatch):
     """Park underground, lose the stream, get it back on the way out.
 
     The arrival is measured and transmitted, just late. Losing it costs the
     same tail on every trip that ends in the same carpark, so this checks the
     recovery lands exactly and does not bleed into the journey that follows.
     """
+    # Live records, sent here with past times: not a car catching up.
+    monkeypatch.setattr("app.sync.catching_up", lambda shadow, now_ts: False)
     import json as _json
     import time as _time
 
@@ -7367,7 +7371,7 @@ def test_a_long_wait_does_not_delay_a_real_arrival():
     assert done["end_ts"] == stopped + 2400, "the trip ended when the driver left"
 
 
-def test_silence_is_recorded_and_charged_to_the_trip_it_falls_in():
+def test_silence_is_recorded_and_charged_to_the_trip_it_falls_in(monkeypatch):
     """A gear change made out of coverage is never transmitted.
 
     It does not arrive late — it does not arrive. Measured: a park at 17:39
@@ -7377,6 +7381,8 @@ def test_silence_is_recorded_and_charged_to_the_trip_it_falls_in():
     which is the difference between an answer that is wrong and one that
     admits it does not know.
     """
+    # Live records, sent here with past times: not a car catching up.
+    monkeypatch.setattr("app.sync.catching_up", lambda shadow, now_ts: False)
     import json as _json
     from datetime import timezone as _tz
 
@@ -15412,3 +15418,91 @@ def test_lives_top_speed_is_shown_but_does_not_class_the_trip():
     assert (a.pop("max_speed_kmh"), b.pop("max_speed_kmh")) == (60, 67)
     assert (old["max_speed_kmh"], new["max_speed_kmh"]) == (60.0, 67.2)
     assert a == b
+
+
+def test_a_trip_saved_while_place_names_were_down_is_named_later(monkeypatch):
+    """26 December: it kept its coordinates for a name, for ever."""
+    from datetime import timedelta
+
+    from app import sync as sync_mod
+    from app.api import routes
+    from app.database import SessionLocal, init_db
+    from app.models import Drive, Vehicle
+
+    init_db()
+    here, sea = "5.1111, 100.1111", "5.2222, 100.2222"
+    asked = []
+
+    def look(coords, session=None):
+        asked.append(coords)
+        return ("Cafe", "Gelugor") if coords == here else (coords, coords)
+
+    monkeypatch.setattr(routes, "_place_and_area", look)
+    monkeypatch.setattr(routes, "_NAMELESS", set())
+    with SessionLocal() as s:
+        v = Vehicle(vin="NAMELATER00000001")
+        s.add(v)
+        s.flush()
+        t = sync_mod.now_local() - timedelta(hours=1)
+        d = Drive(vehicle_id=v.id, start_time=t, end_time=t + timedelta(minutes=9), distance_km=3.0,
+                  duration_min=9.0, start_soc=50.0, end_soc=49.0, energy_used_kwh=0.5,
+                  start_location="Home", start_coords="5.3, 100.3",
+                  end_location=here, end_area=here, end_coords=here)
+        e = Drive(vehicle_id=v.id, start_time=t + timedelta(minutes=20), end_time=t + timedelta(minutes=30),
+                  distance_km=3.0, duration_min=9.0, start_soc=49.0, end_soc=48.0, energy_used_kwh=0.5,
+                  start_location=here, start_coords=here, end_location=sea, end_coords=sea)
+        s.add_all([d, e])
+        s.commit()
+        try:
+            assert routes._backfill_names(s, limit=50) >= 2
+            assert (d.end_location, d.end_area, e.start_location) == ("Cafe", "Gelugor", "Cafe")
+            assert d.start_location == "Home" and e.end_location == sea
+            n = asked.count(sea)
+            routes._backfill_names(s, limit=50)
+            assert asked.count(sea) == n == 1        # answered, no name there: not asked again
+            # A reset while the service is down keeps the names there are.
+            monkeypatch.setattr(routes, "_place_and_area", lambda c, session=None: (c, c))
+            routes._relabel_drives(s, [d.id])
+            assert d.end_location == "Cafe"
+        finally:
+            for x in (d, e, v):
+                s.delete(x)
+            s.commit()
+
+
+def test_a_setting_can_be_reloaded_during_a_request():
+    """A counter left from a September investigation took one argument too few
+    for a reload, and turned that request (the car's data, twice under load)
+    into a 500."""
+    from app import state
+    from app.database import SessionLocal, init_db
+    from app.models import Setting
+
+    init_db()
+    with SessionLocal() as s:
+        state.put(s, "reload_me", "1")
+        s.commit()
+        row = s.get(Setting, "reload_me")
+        s.refresh(row)
+        assert row.value == "1"
+        s.delete(row)
+        s.commit()
+
+
+def test_a_drive_the_car_kept_and_sent_later_stays_one_trip():
+    """26 December: no signal for a while, then the car sends what it kept, a
+    batch at a time. A dashboard opened between two batches saw records an
+    hour old, took the car for silent and closed the trip: five for one drive."""
+    from app import sync as sync_mod
+
+    now = 1_000_000.0
+    last = {"ts": now - 3600, "speed_kmh": 40.0, "odo_km": 105.0}
+    mk = lambda **k: {"open": {"ts": now - 4200, "odo_km": 100.0}, "last": dict(last), **k}
+    shadow = mk(catch=now - 5)
+    assert sync_mod.settle_shadow(shadow, now) is None and shadow["open"]
+    # Two minutes after the last batch it is silence again.
+    late = mk(catch=now - 5)
+    sync_mod.settle_shadow(late, now + 200)
+    assert not late.get("open")
+    charge = {"open": {"ts": now - 4200}, "last": dict(last), "catch": now - 5}
+    assert sync_mod.settle_charge(charge, now) is None and charge["open"]

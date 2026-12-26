@@ -83,3 +83,14 @@ def _no_sleep_backoff():
         yield
     finally:
         settings.sleep_recheck_min = was
+
+
+@pytest.fixture(autouse=True)
+def _place_names_answer_again():
+    """One test's place-name failure must not silence the next test's lookups
+    (routes._geo_rest_until: a service that failed is left alone for 2 min)."""
+    from app.api import routes
+
+    routes._geo_rest_until.clear()
+    yield
+    routes._geo_rest_until.clear()

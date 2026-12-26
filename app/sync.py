@@ -1572,6 +1572,14 @@ def _energy_gap_sec(hist: dict | None) -> float | None:
 SHADOW_QUIET_SEC = 120.0
 
 
+def catching_up(shadow: dict[str, Any], now_ts: float) -> bool:
+    """Records from the past are still coming in: the car is sending what it
+    kept while it had no signal, a batch at a time. By their own times the
+    stream looks silent for an hour, and a dashboard opened between two
+    batches cut one 13 km drive into five (26 December)."""
+    return now_ts - float(shadow.get("catch") or 0.0) < SHADOW_QUIET_SEC
+
+
 def settle_shadow(shadow: dict[str, Any], now_ts: float) -> dict[str, Any] | None:
     """Close a trip the car stopped reporting on, without a new snapshot.
 
@@ -1592,7 +1600,7 @@ def settle_shadow(shadow: dict[str, Any], now_ts: float) -> dict[str, Any] | Non
     last_ts = float(last.get("ts") or 0.0)
     # Only ever act on a stream that has actually gone away. While records are
     # arriving, advance_shadow owns the decision and knows more than this does.
-    if now_ts - last_ts < SHADOW_QUIET_SEC:
+    if now_ts - last_ts < SHADOW_QUIET_SEC or catching_up(shadow, now_ts):
         return None
 
     still_since = shadow.get("still_since")
@@ -2553,7 +2561,7 @@ def settle_charge(shadow: dict[str, Any], now_ts: float) -> dict[str, Any] | Non
     open_at, last = shadow.get("open"), shadow.get("last")
     if not open_at or not last:
         return None
-    if now_ts - float(last.get("ts") or 0.0) <= CHARGE_GAP_SEC:
+    if now_ts - float(last.get("ts") or 0.0) <= CHARGE_GAP_SEC or catching_up(shadow, now_ts):
         return None
     return _charge_close(shadow, last)
 
