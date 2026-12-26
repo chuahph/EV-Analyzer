@@ -148,6 +148,11 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
   A new Google account starts as a trial, and Google switches the server off when it ends. Go to <b>console.cloud.google.com/billing</b> and tap <b>Upgrade</b> (or <b>Activate full account</b>). The free range stays free.
 </div>
 
+<div class="box tip">
+  <b class="t">Buttons at the foot of the app's first page</b>
+  <b>⟳ Update now</b> gets the newest version at once. <b>Restart app</b> helps when the app acts up. <b>Restart server</b> restarts everything, about 3 minutes. The server picks up a tap within a minute, and asks first if the car is being driven.
+</div>
+
 <h2>If something goes wrong</h2>
 <table>
   <tr><th style="width:42%">You see</th><th>Do this</th></tr>
@@ -164,13 +169,12 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
 
 <div class="box tip">
   <b class="t">Google map with live traffic (optional)</b>
-  The app has a free map already. For Google's, open the <b>Setup Guide</b> in your app and follow the <b>Google map</b> part. At the end, paste the line from step 3 with <span class="mono">map</span> after it.
+  The app has a free map already. For Google's, open the <b>Setup Guide</b> in your app and follow the <b>Google map</b> part. At the end, tap <b>🗺️ Google map</b> at the bottom of the dashboard and paste the key there.
 </div>
 
 <div class="box ok">
   <b class="t">It looks after itself</b>
   It looks for updates 4 times a day, never installs one while you drive, goes back to the old version if a new one does not start, and keeps 7 daily copies of your trips on the server. For a copy of your own, use <b>Export all data</b> in the app now and then.
-  To see for yourself, type <span class="mono">sudo ev status</span> in the server's SSH window, or tap <b>⟳ Update now</b> on the app's first page to get a new version at once.
 </div>
 
 </body>

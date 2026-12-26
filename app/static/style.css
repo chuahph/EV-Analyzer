@@ -513,6 +513,9 @@ body.view-home > footer { display: none; }
 }
 .home-foot .clock.build { position: static; opacity: .9; }
 .home-foot .clock.build:empty { display: none; }
+/* The page's own version and "New version" under it: side by side it ran off a phone. */
+.home-foot .clock.build:has(.build-stale) { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 100%; }
+.home-foot .build-stale { max-width: 100%; min-height: 44px; white-space: normal; }
 .server-box { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0; }
 .server-box.hidden { display: none; }
 .server-box .btn { min-height: 44px; padding: 8px 14px; }

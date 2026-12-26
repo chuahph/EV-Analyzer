@@ -165,6 +165,7 @@ CHARTS = [
              "<b>Every morning</b> the trends are checked: efficiency, battery range, services due, drain while parked"),
         ask("Is there a new version? (looked for 4 times a day)", "It is built first, then swapped in, never during a drive. The app shows 502 for a few minutes. "
             "If the new version does not answer, the old one comes back"),
+        step("<b>Buttons on the app's first page</b>: Update now, Restart app, Restart server. The VM looks for a tap every minute, and asks first during a drive"),
         ask("Is a new security certificate signed by someone the car does not know yet?", "The car is sent its settings again"),
         end("Carries on"))),
 ]

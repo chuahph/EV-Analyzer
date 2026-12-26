@@ -244,10 +244,10 @@
         <strong>🎬 See what the app does (6 min)</strong>
         A tour of the main features, with voice and subtitles. It uses made-up data.
         <video id="tour-video" controls playsinline preload="none" width="1280" height="720"
-               poster="/static/docs/app-tour.jpg?v=5" src="/static/docs/app-tour.mp4?v=5"
+               poster="/static/docs/app-tour.jpg?v=6" src="/static/docs/app-tour.mp4?v=6"
                aria-label="EV Analyzer app tour"></video>
         <div class="guide-easy-links">
-          <a class="btn" href="/static/docs/app-tour.mp4?v=5" target="_blank" rel="noopener" download="EV Analyzer - App Tour.mp4">⬇ Video (13 MB)</a>
+          <a class="btn" href="/static/docs/app-tour.mp4?v=6" target="_blank" rel="noopener" download="EV Analyzer - App Tour.mp4">⬇ Video (13 MB)</a>
         </div>
       </div>
 
@@ -382,10 +382,16 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
         <code>https://my-ev.xyz/setup</code> and tap <strong>Send the car its settings again</strong>.
       </p>
       <p class="guide-tip">
-        🔧 <strong>If you want to look yourself:</strong> in Google Cloud open <strong>Compute Engine → VM
-        instances → SSH</strong> on your server and type <code>sudo ev status</code> (is all well?),
-        <code>sudo ev update</code> (get the new version now; <strong>⟳ Update now</strong> on the first page does the same) or <code>sudo ev logs</code> (what went wrong).
-        A page that says <strong>502</strong> for a few minutes is an update under way.
+        🔘 <strong>Buttons at the foot of the first page:</strong>
+        <strong>⟳ Update now</strong> gets the newest version at once, <strong>Restart app</strong> helps when
+        the app acts up, and <strong>Restart server</strong> restarts everything (about 3 minutes). The
+        server picks up a tap within a minute, and asks first if the car is being driven. A page
+        that says <strong>502</strong> for a few minutes is an update or a restart under way.
+      </p>
+      <p class="guide-tip">
+        🔧 <strong>Only if the app will not open at all:</strong> in Google Cloud open <strong>Compute Engine → VM
+        instances → SSH</strong> on your server and type <code>sudo ev status</code> (is all well?) or
+        <code>sudo ev logs</code> (what went wrong).
       </p>
 
       <h3 class="guide-h">Extra</h3>
