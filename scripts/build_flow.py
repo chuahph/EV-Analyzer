@@ -147,12 +147,15 @@ CHARTS = [
         note="Drive on within 10 minutes and the photo is removed: it was only a short stop.")),
     ("alert", "Alerts", chart(
         "alert", "Alerts",
-        "Sent to your phone or Telegram, if you turned them on. Each question is asked on its own.",
+        "Sent to your phone, or to Telegram once you connect it in Settings. Each question is asked on its own.",
         ask("A door or window opened while the car reads locked?",
             "Waits 90 seconds, then alerts, unless an unlock, a drive or a charge explains it"),
         ask("Did the Sentry alarm go off?", "Alert at once"),
         ask("Has Sentry noticed something near the car for 40 seconds?", "Alert"),
-        ask("Battery at your low limit, or Sentry over its share?", "Alert once; the battery one is ready again 5 points higher"),
+        ask("Battery at your low limit, or Sentry over its share?", "Alert once; the battery one is ready again 5 points higher. You choose both limits in Settings"),
+        ask("Does the car warn about a tyre, or is one tyre losing air against the other three?", "Alert, naming the tyre"),
+        ask("Is charging about 10 minutes from done?", "Alert, so you can move the car. Never from 11 pm to 7 am"),
+        ask("Is new car software ready to install?", "Alert once for each version"),
         ask("Has the car's data stopped when it should not?", "Alert: the 30-minute check found it"),
         end("Nothing to say"))),
     ("server", "Your server (VM)", chart(
