@@ -210,8 +210,71 @@ LINKS = """<section class="wide" id="links"><h2>What belongs to what</h2>
 <tr><td>GitHub</td><td>The app's code only. No trips, no keys, no passwords</td><td>The app keeps running, without updates</td></tr>
 </tbody></table><p class="note"><b>Not needed on one server:</b> Render (the app is on the server), Supabase (so is the database) and cron-job.org (the server checks every 30 minutes by itself).</p></div></div></section>"""
 
+# The same parts as LINKS, in the order things pass between them. The numbers
+# are also on that drawing (NUMBERS).
+WALK = [
+    ("Once, when you set it up", [
+        ("Cloudflare", "Google VM", "Your web name, and the same name with <b>telemetry.</b> in front, point at the VM's address.",
+         "nobody can find your server"),
+        ("Google VM", "itself", "It makes a <b>key pair</b> and a certificate. The private key stays here. The public key is shown at your web name.",
+         "there is nothing for the car to trust"),
+        ("Google VM", "Tesla", "Your app introduces itself with the <b>Client ID and Secret</b>. Tesla reads the public key at your web name and ties the two together.",
+         "Tesla does not know your app"),
+        ("Your phone", "Tesla", "You <b>sign in</b> and allow the app to read your car.",
+         "the app may not ask Tesla about your car"),
+        ("Your phone", "Your car", "In the Tesla app you approve the <b>public key</b>, once. The car stores it.",
+         "the car refuses your settings"),
+        ("Google VM", "Your car", "The VM signs the settings with the <b>private key</b>, and Tesla passes them on. The car checks them with the public key it stored. "
+         "They say what to send, how often, and where: your telemetry name.",
+         "the car never starts sending"),
+    ]),
+    ("On every drive", [
+        ("Your car", "Receiver", "The car looks up the telemetry name, checks the <b>certificate</b>, and sends its <b>readings</b> straight to the VM. They do not go through Tesla's website or GitHub.",
+         "no Live page and no trips"),
+        ("Receiver", "EV Analyzer", "The readings are handed over with the <b>SYNC_KEY</b>: every second for Live, and in batches for trips.",
+         "the app does not accept them"),
+        ("EV Analyzer", "Database", "Readings become <b>trips, charges, cost and alerts</b>, and are saved on the VM.",
+         "nothing is remembered"),
+        ("EV Analyzer", "Your phone", "You open your web name with the <b>passcode</b> and see the dashboard and Live.",
+         "nobody can look in, you included"),
+    ]),
+    ("By itself, in the background", [
+        ("GitHub", "Google VM", "A <b>new version</b> of the app, every night if there is one. Only code comes in; no trips go out.",
+         "the app stays as it is"),
+        ("Google VM", "Tesla", "Every 30 minutes the VM <b>checks</b> that the car's data has not stopped, and closes trips the car went quiet on.",
+         "a silent car goes unnoticed"),
+    ]),
+]
+
+
+def walk() -> str:
+    out, n = "", 0
+    for title, rows in WALK:
+        items = ""
+        for a, b, what, without in rows:
+            n += 1
+            to = "" if b == "itself" else f'<i aria-label="to">→</i><b>{b}</b>'
+            items += (f'<li><span class="nr">{n}</span><div><p class="hop"><b>{a}</b>{to}</p><p>{what}</p>'
+                      f'<p class="wo">Without it: {without}.</p></div></li>')
+        out += f'<div><h3>{title}</h3><ol class="walk">{items}</ol></div>'
+    return ('<section class="wide" id="steps"><h2>From one part to the next</h2>'
+            "<p>The same parts, in the order things pass between them. The numbers match the drawing above.</p>"
+            f'<div class="walks">{out}</div></section>')
+
+
+# Where each number sits on the LINKS drawing.
+NUMBERS = {1: (252, 90), 2: (20, 204), 3: (142, 332), 4: (142, 351), 5: (180, 488), 6: (142, 370), 7: (30, 362),
+           8: (180, 173), 9: (20, 150), 10: (322, 352), 11: (72, 90), 12: (142, 389)}
+
+
+def links() -> str:
+    marks = "".join(f'<g><circle cx="{x}" cy="{y}" r="9.5" fill="var(--num)"/><text x="{x}" y="{y + 4}" fill="var(--numt)">{n}</text></g>'
+                    for n, (x, y) in NUMBERS.items())
+    return LINKS.replace("</svg>", f'<g class="nb" font-size="11.5" font-weight="700" text-anchor="middle">{marks}</g></svg>', 1)
+
+
 CSS = """
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0f14);--ink:light-dark(#14202b,#e6ebf0);--soft:light-dark(#53626f,#a3b1be);--line:light-dark(#cfd9e1,#2b3743);--line2:light-dark(#6d7f8e,#7f92a3);--band:light-dark(#eef4f7,#111922);--box:light-dark(#fff,#18222d);--ask:light-dark(#d9f3f8,#0d3642);--askl:light-dark(#0c8aa3,#22b8d3);--end:light-dark(#dff3e4,#123a26);--endl:light-dark(#2b8a4b,#3fb870);--car:#d3232a;--phone:#3fd0e6}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0f14);--ink:light-dark(#14202b,#e6ebf0);--soft:light-dark(#53626f,#a3b1be);--line:light-dark(#cfd9e1,#2b3743);--line2:light-dark(#6d7f8e,#7f92a3);--band:light-dark(#eef4f7,#111922);--box:light-dark(#fff,#18222d);--ask:light-dark(#d9f3f8,#0d3642);--askl:light-dark(#0c8aa3,#22b8d3);--end:light-dark(#dff3e4,#123a26);--endl:light-dark(#2b8a4b,#3fb870);--car:#d3232a;--num:light-dark(#14202b,#f5c542);--numt:light-dark(#fff,#14202b);--phone:#3fd0e6}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}html{scroll-padding-top:16px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;-webkit-text-size-adjust:100%}
@@ -235,25 +298,28 @@ li.q{display:grid;grid-template-columns:minmax(0,1fr) 46px minmax(0,1fr);align-i
 .y>div{background:var(--box);border-radius:10px;padding:11px 13px}
 .n{position:absolute;left:calc(24% + 11px);bottom:4px;font-size:13px;line-height:20px;color:var(--soft)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.two>div{background:var(--box);border-radius:10px;padding:11px 13px}.two b{display:block}
+.walks{display:grid;gap:8px 28px}.walk{list-style:none;margin:0;padding:0}.walk li{display:grid;grid-template-columns:30px minmax(0,1fr);gap:12px;padding:0 0 18px;position:relative}
+.walk li:not(:last-child)::before{content:"";position:absolute;left:14px;top:32px;bottom:2px;border-left:2px solid var(--line)}.nr{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--num);color:var(--numt);font-weight:700;font-size:15px}
+.walk p{margin:0 0 4px;font-size:15px}.walk .hop{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:30px}.hop b{background:var(--box);border:1px solid var(--line);border-radius:8px;padding:2px 10px}.hop i{font-style:normal;color:var(--soft)}.walk .wo{color:var(--soft);font-size:14px}
 .note{margin:0}.wide{margin-top:20px}.pair{display:grid;gap:22px}table{border-collapse:collapse;width:100%;font-size:15px;margin-bottom:14px}th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}th{color:var(--soft);font-weight:600}td:first-child{font-weight:700}
 @media(max-width:700px){.stack thead{display:none}.stack tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}.stack td{display:block;border:0;padding:2px 0}.stack td:last-child::before{content:"If lost: ";color:var(--soft);font-weight:600}}
-@media(min-width:900px){.pair{grid-template-columns:minmax(0,5fr) minmax(0,7fr);align-items:center}}
+@media(min-width:900px){.walks{grid-template-columns:1fr 1fr}.walks>div:first-child{grid-row:span 2}.pair{grid-template-columns:minmax(0,5fr) minmax(0,7fr);align-items:center}}
 @media(min-width:900px){.top{grid-template-columns:1fr 1fr}.all{grid-template-columns:1fr 1fr;align-items:start}.col{display:grid;gap:24px}section{padding:26px 24px}}
 @media(max-width:899px){.col{display:contents}}
 @media(max-width:899px){.all section{order:var(--o)}}
-@media print{:root{color-scheme:light}main{padding:0;max-width:none}.pdf,nav{display:none}body{font-size:11pt}.top,.pair{grid-template-columns:1fr 1fr}table{font-size:9.5pt}td,th{padding:5px 6px}.wide{margin-bottom:14px}main{zoom:.8}.all{display:flex;flex-direction:column;gap:14px}.col{display:contents}.all section{order:var(--o)}section{break-inside:avoid;padding:14px 16px}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}h1{font-size:28pt}h2{font-size:15pt}h3{font-size:11pt;margin:12px 0 6px}.s,.e,.d,.y>div,.two>div{font-size:10pt}.f>li{padding-bottom:24px}li.s{padding-bottom:33px!important;background-size:100% calc(100% - 24px)}.f>li:not(:last-child)::after{height:17px}}
+@media print{:root{color-scheme:light}main{padding:0;max-width:none}.pdf,nav{display:none}body{font-size:11pt}.top,.pair{grid-template-columns:1fr 1fr}table{font-size:9.5pt}.walks{grid-template-columns:1fr 1fr}.walks>div:first-child{grid-row:span 2}.walk p{font-size:10pt}.walk .wo{font-size:9.5pt}.walk li{padding-bottom:12px}td,th{padding:5px 6px}.wide{margin-bottom:14px}main{zoom:.8}.all{display:flex;flex-direction:column;gap:14px}.col{display:contents}.all section{order:var(--o)}section{break-inside:avoid;padding:14px 16px}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}h1{font-size:28pt}h2{font-size:15pt}h3{font-size:11pt;margin:12px 0 6px}.s,.e,.d,.y>div,.two>div{font-size:10pt}.f>li{padding-bottom:24px}li.s{padding-bottom:33px!important;background-size:100% calc(100% - 24px)}.f>li:not(:last-child)::after{height:17px}}
 """
 
 
 def body(pdf: bool) -> str:
     sections = [c[2].replace("<section ", f'<section style="--o:{i}" ', 1) for i, c in enumerate(CHARTS)]
-    nav = '<a href="#links">What belongs to what</a>' + "".join(f'<a href="#{k}">{name}</a>' for k, name, _ in CHARTS)
+    nav = '<a href="#links">What belongs to what</a><a href="#steps">Step by step</a>' + "".join(f'<a href="#{k}">{name}</a>' for k, name, _ in CHARTS)
     link = ('<p><a class="pdf" href="how-it-works.pdf" download="EV Analyzer - How it works.pdf">Download as PDF</a></p>'
             if pdf else "")
     return (f'<main><div class="top"><div><h1>How EV Analyzer works</h1>'
             f'<p>Your car reports what it does, second by second. These charts show how that becomes trips, '
             f'energy, cost, alerts and a photo of your parking bay.</p>{link}<nav aria-label="Charts">{nav}</nav></div>'
-            f'{OVERVIEW}</div>{LINKS}<div class="key"><span>What happens</span><span class="k2">A question</span>'
+            f'{OVERVIEW}</div>{links()}{walk()}<div class="key"><span>What happens</span><span class="k2">A question</span>'
             f'<span class="k3">Where it ends</span></div><div class="all"><div class="col">{"".join(sections[::2])}</div>'
             f'<div class="col">{"".join(sections[1::2])}</div></div></main>')
 
