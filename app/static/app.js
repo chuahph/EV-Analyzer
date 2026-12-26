@@ -569,9 +569,11 @@ const SPOT_AUTO_P_MS = 3000, SPOT_AUTO_OK_S = 2;
 // SPOT_FOCUS_STEP_MS; taken from SPOT_FOCUS_MIN_MS once sharp and steady, and
 // the sharpest picture seen by SPOT_FOCUS_MAX_MS otherwise.
 const SPOT_FOCUS_STEP_MS = 150, SPOT_FOCUS_MIN_MS = 1500, SPOT_FOCUS_MAX_MS = 4000, SPOT_FOCUS_TOL = 0.04;
-// spotAhead on that photo: 0.028 for the blurred view ahead, 0.139 for the
-// dashboard in focus. The limit is between the two.
-const SPOT_AHEAD = 0.4, SPOT_SHARP = 0.06;
+// spotAhead on that photo: 0.028 for the blurred view ahead, 0.14 for the
+// dashboard in focus. Drops of rain on the glass are sharp in front of a
+// blurred car and read 0.056 (26 Dec, 2:32 pm), so the limit is above that. Too
+// high costs a few seconds and a look through the wide camera, no worse photo.
+const SPOT_AHEAD = 0.4, SPOT_SHARP = 0.09;
 const spotAuto = { _armed: false, pSince: 0, run: null,
   // Driven since the last photo. Kept on the phone for 30 min, so the app
   // reopened or reloaded underground (no signal, no fresh reading to arm
@@ -1052,22 +1054,31 @@ const SPOT_RECHECK_MS = 60000;
 // dashboard is below it), and how bright. Sharp: fine detail against coarse, so
 // neither the light nor what is in view matters much, only the blur. crop: the
 // middle part of the picture to look at (the wide camera), 1 for all of it.
+// The middle value of 18 parts of the view, so one part full of raindrops, or
+// the edge of the dashboard, does not speak for the rest.
 function spotAhead(g, src, w, h, crop) {
   const k = crop || 1, W = 960, H = Math.max(8, Math.round(W * h * SPOT_AHEAD / w));
   if (g.canvas.width !== W || g.canvas.height !== H) { g.canvas.width = W; g.canvas.height = H; }
   g.drawImage(src, w * (1 - k) / 2, h * (1 - k) / 2, w * k, h * k * SPOT_AHEAD, 0, 0, W, H);
   const px = g.getImageData(0, 0, W, H).data, row = new Float32Array(W);
-  let lum = 0, fine = 0, coarse = 0, n = 0;
+  const fine = new Float64Array(18), coarse = new Float64Array(18), cnt = new Float64Array(18);
+  let lum = 0, n = 0;
   for (let y = 0; y < H; y += 2) {
+    const band = Math.min(2, Math.floor(y * 3 / H)) * 6;
     for (let x = 0; x < W; x++) {
       const i = (y * W + x) * 4, l = (px[i] + px[i + 1] * 2 + px[i + 2]) / 4;
       row[x] = l; lum += l; n++;
-      if (x) { const d = l - row[x - 1]; fine += d * d; }
-      if (x > 7) { const d = l - row[x - 8]; coarse += d * d; }
+      if (x > 7) {
+        const t = band + Math.floor(x * 6 / W), a = l - row[x - 1], b = l - row[x - 8];
+        fine[t] += a * a; coarse[t] += b * b; cnt[t]++;
+      }
     }
   }
   // Nothing to focus on (a bare wall, the dark): not called blurry.
-  return { lum: lum / n, sharp: coarse / n < 4 ? SPOT_SHARP : fine / coarse };
+  const parts = [];
+  for (let t = 0; t < 18; t++) if (coarse[t] / cnt[t] >= 4) parts.push(fine[t] / coarse[t]);
+  parts.sort((a, b) => a - b);
+  return { lum: lum / n, sharp: parts.length < 4 ? SPOT_SHARP : parts[parts.length >> 1] };
 }
 function spotFrame(src, w, h, crop, into) {
   const k = crop || 1, z = Math.min(1, 1600 / Math.max(w * k, h * k)), c = into || document.createElement("canvas");
@@ -1132,7 +1143,7 @@ async function spotWide(run, v, main) {
     const b = await spotSharpest(run, v, 0.5, 900, 2500, () => !spotMounted());
     run.best = main;
     if (!b || !spotMounted()) return null;
-    const use = b.sharp > main.sharp * 1.3;
+    const use = b.sharp > main.sharp * 1.2;
     spotLog(`view ahead blurry (${main.sharp.toFixed(3)}): wide camera ${b.sharp.toFixed(3)}, ${use ? "used" : "not sharper, not used"}`);
     return use ? b : null;
   } catch (e) {
