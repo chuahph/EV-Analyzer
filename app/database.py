@@ -354,6 +354,7 @@ def init_db() -> None:
     _ensure_column("drives", "end_energy_kwh", "FLOAT", "NULL")
     _ensure_column("drives", "p_wait_min", "FLOAT", "NULL")
     _ensure_column("drives", "p_wait_kwh", "FLOAT", "NULL")
+    _ensure_column("drives", "top_speed_kmh", "FLOAT", "NULL")
     # Where a trip's kilometres, minutes and kWh went by speed, and how often
     # it stopped. Null on every row written before these existed, which the
     # matrix has to handle rather than assume away — most of the history has no

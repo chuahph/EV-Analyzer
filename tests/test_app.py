@@ -13980,6 +13980,16 @@ def test_a_saved_trip_takes_lives_power_summed_energy_for_the_same_drive():
     assert routes_mod._live_energy_for({**trip, "recovered_km": 0.1}, [rec]) is None
     assert routes_mod._live_energy_for({**trip, "start_recovered_km": 0.05}, [rec]) is None
 
+    # Its top speed too, read every second where the stored readings are 10 s
+    # apart (67 on Live was saved as 60). Never a lower one, nor another drive's.
+    assert rec["top"] == pytest.approx(40.0, abs=0.1)
+    top = lambda **k: routes_mod._live_top_for({**trip, "max_speed_kmh": 35.0, **k}, [rec])
+    assert top() == rec["top"]
+    assert top(max_speed_kmh=44.0) is None and top(vin="OTHER") is None
+    assert top(end_odo_km=106.5) is None
+    assert top(end_odo_km=106.5, recovered_km=0.4) == rec["top"]
+    assert routes_mod._live_top_for({**trip, "max_speed_kmh": 35.0}, [{k: v for k, v in rec.items() if k != "top"}]) is None
+
     with TestClient(app):
         saved = routes_mod._live_drives_flush()
         assert rec in saved and routes_mod._LIVE_DONE == []
@@ -15381,3 +15391,24 @@ def test_dashboard_load_keeps_the_newest_answer_and_never_shows_a_server_page():
     assert body.count("if (seq !== loadSeq) return;") >= 3
     assert "e.message" not in body and "res.text()" not in body
     assert 'id="load-note"' in (STATIC_DIR / "index.html").read_text()
+
+
+def test_lives_top_speed_is_shown_but_does_not_class_the_trip():
+    """26 December: Live's peak is for the eye. The road and traffic classes
+    were fitted on the 10-second peak, so a trip keeps its class."""
+    from datetime import datetime as _dtm
+
+    from app.analysis import driving
+    from app.models import Drive
+
+    mk = lambda **k: Drive(id=1, vehicle_id=1, start_time=_dtm(2026, 12, 26, 11, 51),
+                           end_time=_dtm(2026, 12, 26, 12, 16), distance_km=7.5,
+                           duration_min=26.0, energy_used_kwh=1.39, avg_speed_kmh=17.0,
+                           max_speed_kmh=60.0, outside_temp_c=30.0, start_soc=84.6,
+                           end_soc=82.5, idle_min=0.0, start_location="A",
+                           end_location="B", **k)
+    old, new = driving.analyze([mk()]), driving.analyze([mk(top_speed_kmh=67.2)])
+    a, b = old["recent_trips"][0], new["recent_trips"][0]
+    assert (a.pop("max_speed_kmh"), b.pop("max_speed_kmh")) == (60, 67)
+    assert (old["max_speed_kmh"], new["max_speed_kmh"]) == (60.0, 67.2)
+    assert a == b

@@ -295,6 +295,11 @@ class Drive(Base):
     # before the columns existed; those parks keep the Soc measure.
     start_energy_kwh: Mapped[float | None] = mapped_column(Float, nullable=True)
     end_energy_kwh: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # The top speed Live saw on the same drive, every second. max_speed_kmh is
+    # from the stored readings, 10 s apart, and can miss a short peak (67 saved
+    # as 60). For showing only: the road and traffic classes were fitted on
+    # max_speed_kmh and go on using it.
+    top_speed_kmh: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Minutes stood in P at the end of a streamed trip, between the shift and
     # power-down or the driver leaving. Inside duration_min, outside
     # energy_used_kwh — the car's Current Drive kWh stops at P — so anything

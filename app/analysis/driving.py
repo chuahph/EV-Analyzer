@@ -98,6 +98,13 @@ def _gap_moved_km(a: Any, b: Any) -> float | None:
 GAP_ENERGY_TOLERANCE_KWH = 0.2
 
 
+def shown_top_kmh(d) -> float:
+    """The top speed to show: Live's, when it watched the same drive. Classing
+    a trip uses max_speed_kmh itself (see Drive.top_speed_kmh)."""
+    return max(float(getattr(d, "max_speed_kmh", 0.0) or 0.0),
+               float(getattr(d, "top_speed_kmh", None) or 0.0))
+
+
 def _gap_energy_kwh(a: Any, b: Any) -> float | None:
     """What the pack lost parked between ``a`` and ``b``, in kWh, measured on
     the EnergyRemaining gauge the trips themselves are measured on — or None
@@ -2533,8 +2540,8 @@ def analyze(drives: list[Drive], rated_wh_per_km: float = 150.0,
         # Only surfaced if at least one trip in the window is tagged, so an
         # account nobody ever tags doesn't grow an "untagged: everything" card.
         "by_tag": tag_totals if any(k != "untagged" for k in tag_totals) else None,
-        "p95_speed_kmh": round(percentile([d.max_speed_kmh for d in drives], 0.95), 1),
-        "max_speed_kmh": round(max((d.max_speed_kmh for d in drives), default=0.0), 1),
+        "p95_speed_kmh": round(percentile([shown_top_kmh(d) for d in drives], 0.95), 1),
+        "max_speed_kmh": round(max((shown_top_kmh(d) for d in drives), default=0.0), 1),
         "longest_trip_km": round(max(distances), 1),
         "distance_by_speed_band": {k: round(v, 1) for k, v in sorted(by_speed.items())},
         # Measured Wh/km per speed regime — the empirical answer to "what does
@@ -2565,7 +2572,7 @@ def analyze(drives: list[Drive], rated_wh_per_km: float = 150.0,
                 "distance_km": round(d.distance_km, 1),
                 "duration_min": round(d.duration_min),
                 "avg_speed_kmh": round(d.avg_speed_kmh),
-                "max_speed_kmh": round(d.max_speed_kmh),
+                "max_speed_kmh": round(shown_top_kmh(d)),
                 "wh_per_km": round(d.wh_per_km) if has_valid_energy(d) else None,
                 "energy_kwh": round(d.energy_used_kwh, 2) if has_valid_energy(d) else None,
                 "driving_wh_per_km": (

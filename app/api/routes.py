@@ -4808,6 +4808,9 @@ def _promote_shadow_trips(session: Session, apply: bool = False,
             row.polled_kwh = row.energy_used_kwh
         added = row.id is None
         _apply_shadow_to_drive(row, t, _live_energy_for(t, live_drives))
+        top = _live_top_for(t, live_drives)
+        if top is not None:
+            row.top_speed_kmh = top
         _geocode_shadow_drive(session, row, t)
         if not added and not session.is_modified(row, include_collections=False):
             # Re-promoting a row that was already correct. Reported as what it
@@ -12382,6 +12385,7 @@ def repair_split_trip(
         # the average, which the car demonstrably reached.
         if a_measured <= 0:
             drive.max_speed_kmh = drive.avg_speed_kmh
+        drive.top_speed_kmh = None      # Live's was for the two legs together
         session.commit()
         plan["new_drive_id"] = second.id
     return plan
@@ -16744,6 +16748,7 @@ def _live_finish(vin: str, car: dict, go: dict | None, last_ts: float | None = N
                "start_odo": round(float(go["odo_km"]), 3),
                "end_odo": round(float(end["odo_km"]), 3),
                "kwh": round(float(end["e"]), 3),
+               "top": round(float(go.get("max_speed") or 0.0), 1),
                "cover": round(min(float(end["secs"]) / span, 1.0), 3) if span > 0 else 0.0}
     except (KeyError, TypeError, ValueError):
         return
@@ -16818,6 +16823,33 @@ def _live_energy_for(t: dict, live: list[dict]) -> float | None:
         if kwh > 0 and abs(kwh - e_stored) <= max(LIVE_ENERGY_AGREE_KWH,
                                                    LIVE_ENERGY_AGREE_FRAC * e_stored):
             return round(kwh, 3)
+    return None
+
+
+def _live_top_for(t: dict, live: list[dict]) -> float | None:
+    """Live's top speed for a streamed trip, when Live tracked the same drive.
+
+    Live reads the speed every second and the stored readings are 10 s apart,
+    so a short peak is only in Live's. Ground recovered at an end was driven
+    unseen, so there the ends may be that much further apart. A peak above the
+    stored one is a peak however little of the drive Live watched."""
+    try:
+        s0, s1 = float(t["start_odo_km"]), float(t["end_odo_km"])
+        stored = float(t.get("max_speed_kmh") or 0.0)
+        tol0 = LIVE_ENERGY_ODO_TOL_KM + float(t.get("start_recovered_km") or 0.0)
+        tol1 = LIVE_ENERGY_ODO_TOL_KM + float(t.get("recovered_km") or 0.0)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if s1 - s0 <= 0.05:
+        return None
+    for r in live:
+        try:
+            if (r.get("vin") == t.get("vin") and abs(float(r["start_odo"]) - s0) <= tol0
+                    and abs(float(r["end_odo"]) - s1) <= tol1
+                    and stored < float(r.get("top") or 0.0) <= 260.0):
+                return round(float(r["top"]), 1)
+        except (KeyError, TypeError, ValueError):
+            continue
     return None
 
 
@@ -17851,7 +17883,7 @@ def trip_trace(drive_id: int = Query(...), session: Session = Depends(get_sessio
             "route": " → ".join(x for x in (d.start_location, d.end_location) if x),
             "distance_km": round(dist, 2), "duration_min": round(float(d.duration_min or 0.0), 1),
             "energy_kwh": round(kwh, 3), "wh_per_km": round(kwh * 1000.0 / dist, 1) if dist > 0.05 and kwh > 0 else None,
-            "avg_kmh": d.avg_speed_kmh, "max_kmh": d.max_speed_kmh,
+            "avg_kmh": d.avg_speed_kmh, "max_kmh": round(driving_analysis.shown_top_kmh(d), 1),
             "soc_start": d.start_soc, "soc_end": d.end_soc,
             "climate_min": d.climate_min, "idle_min": d.idle_min if d.idle_tracked else None,
             "stops": d.stop_count, "out_temp": d.outside_temp_c,
