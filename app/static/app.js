@@ -1657,29 +1657,41 @@ function carPaintColor(trim) {
 function carBodyType(model) {
   return /model\s*[yx]/i.test(String(model || "")) ? "suv" : "sedan";
 }
-// The car from the side, in its paint: the arched roof and short nose of a
-// Model 3 or S, the taller, rounder tail of a Y or X. Drawn here, as Tesla
-// gives no picture; the owner's own photo takes its place (carPhoto).
+// The car from the side, in its paint, to a Model 3's and a Model Y's own
+// measures (length, height, wheels apart): the saloon for a 3 or S, the taller
+// hatch for a Y or X. Drawn here, as Tesla gives no picture; the owner's own
+// photo takes its place (carPhotoPick).
 function carIconSvg(color, bodyType) {
   const suv = bodyType === "suv";
-  const body = suv
-    ? "M5 32 C3.5 29 4 24 6.5 21.5 C8 17 12 12.5 19 9 C28 4.5 40 3 52 3.6 C66 4.300 76 9.5 85 17 C96 18.2 107 20 112.5 23.5 C116 26 116.5 29.5 115 32.5 L107 34 L13 34 Z"
-    : "M4.5 31.5 C3 28.5 3.6 24.5 6 22.5 C7.5 20.2 9 18.800 12 18 C20 13 31 8 47 7.6 C61 7.400 72 11.5 82 18.6 C95 19.6 107 21.2 112.5 24.300 C116 26.5 116.5 29.7 115 32.300 L107 33.800 L13 33.800 Z";
-  const glass = suv
-    ? "M17 17.5 C23 10.5 34 6.6 50 6.7 C62 6.900 71 11.400 78.5 17.6 C60 19 36 19 17 17.5 Z"
-    : "M20 18.300 C27 13.400 36 10.5 48 10.400 C59 10.400 68 13.6 75.5 18.800 C58 19.900 38 19.800 20 18.300 Z";
+  // 1 m = 23.7 units; the ground is y 43, the nose on the right.
+  const T = suv ? {
+    body: "M8 38.6 C5.6 37.6 4.6 35 4.6 31.5 C4.6 28 5 25.5 6.2 23.2 C6.4 20.8 7.2 18.6 9 17.2 C12 16.4 14 15.3 17 13.6 C27 7.6 39 4.5 52 4.5 C62 4.5 70 6.6 77 11 C81 13.5 84.5 16.2 88 18.7 C97 19.5 105.5 21.5 111.5 25 C114.6 27 115.8 30 115.8 33 C115.8 36.2 114.6 38 111.5 38.8 Z",
+    glass: "M22.5 18.2 C24.5 14.8 29 11 35.5 9 C41 7.4 47 6.7 53 6.7 C61 6.7 68.5 8.9 74.5 12.9 C77.6 15 80.3 17.2 82.6 19.4 C64 20.3 40 20 22.5 18.2 Z",
+    roof: "M17 13.6 C27 7.6 39 4.5 52 4.5 C62 4.5 70 6.6 77 11 C81 13.5 84.5 16.2 88 18.7", pillar: "M54 6.5 L55.5 20.2", rear: "M39 8 C37 11.5 36 15 36 19.6",
+    tail: "M5.3 25.6 C5.7 23.6 6.6 22.2 8.2 21.5 L16.5 21.2 L15.5 22.8 L9 23.5 L7.8 26 Z", lamp: "M102.5 22.7 L111.8 26.4 L113.3 28.2 L106.5 26.6 Z",
+  } : {
+    body: "M8 38.7 C5.8 37.6 4.8 35.3 4.7 32 C4.6 28.3 5 25 5.9 22.2 C6 20.6 6.3 19.4 7 18.5 C10.5 18.4 14.5 17.8 18.5 16.5 C29 11.8 41 8.8 54.5 8.7 C63 8.7 70 10.6 76.5 14.3 C80.5 16.6 84.2 19 87.6 21.2 C97 21.8 106.5 23.4 112.6 26.4 C114.7 27.6 115.5 29.4 115.7 32 C115.9 35 115.8 37 114.8 38.2 C113.8 38.9 112.8 38.9 111.5 38.9 Z",
+    glass: "M21.5 19.2 C29 14.9 41 11 54.5 10.9 C62 10.8 68.5 12.6 74.3 15.9 C77.3 17.7 80 19.6 82.3 21.5 C64 22.4 39 21.9 21.5 19.2 Z",
+    roof: "M18.5 16.5 C29 11.8 41 8.8 54.5 8.7 C63 8.7 70 10.6 76.5 14.3 C80.5 16.6 84.2 19 87.6 21.2", pillar: "M53.5 10.7 L55 22.2", rear: "M35 14 C33.5 16.5 33 18.6 33 20.8",
+    tail: "M5.2 25.4 C5.5 23.3 6.2 21.7 7.8 21 L17 20.9 L15.8 22.6 L9 23.2 L7.6 25.9 Z", lamp: "M101 23.9 L111.6 26.6 L114 28.4 L106.5 26.9 Z",
+  };
   const id = "cg" + (carIconSvg.n = (carIconSvg.n || 0) + 1);
-  const wheel = (x) => `<circle cx="${x}" cy="32" r="8.6" fill="#07090d"/><circle cx="${x}" cy="32" r="6.2" fill="#8d949c"/><circle cx="${x}" cy="32" r="5" fill="#2a2f36"/>` +
-    [0, 72, 144, 216, 288].map((a) => `<path d="M${x} 32V26.6" stroke="#aeb5bd" stroke-width="1.7" transform="rotate(${a} ${x} 32)"/>`).join("") + `<circle cx="${x}" cy="32" r="1.5" fill="#c9ced4"/>`;
-  return `<svg viewBox="0 0 120 43" aria-hidden="true">
-    <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".45" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".42"/></linearGradient></defs>
-    <ellipse cx="60" cy="40" rx="54" ry="2.2" fill="#000" opacity=".5"/>
-    <path d="${body}" fill="${color}"/><path d="${body}" fill="url(#${id})" stroke="rgba(255,255,255,.32)" stroke-width=".6"/>
-    <path d="${glass}" fill="#0c1218" stroke="rgba(255,255,255,.18)" stroke-width=".5"/>
-    <path d="M${suv ? "49 6.7L50.5 18.5" : "48 10.400L49.5 19.5"}" stroke="${color}" stroke-width="1.5"/>
-    <path d="M9 24.5 C34 22.6 80 22.6 108 26" fill="none" stroke="rgba(255,255,255,.22)" stroke-width=".6"/>
-    <path d="M104 23.2 L112.800 25.6 L107 25.6 Z" fill="#eaf6ff"/><path d="M5.400 24.2 L13 23 L12 25.300 L5 26 Z" fill="#e5383b"/>
-    ${wheel(25)}${wheel(94)}
+  const wheel = (x) => `<circle cx="${x}" cy="35" r="9.3" fill="#05070a"/><circle cx="${x}" cy="35" r="7.9" fill="#15181d"/><circle cx="${x}" cy="35" r="6.1" fill="#858c95"/><circle cx="${x}" cy="35" r="5.5" fill="#23272e"/>` +
+    [0, 72, 144, 216, 288].map((a) => `<path d="M${x - .5} 34.500L${x - 1.7} 29.700M${x + .5} 34.500L${x + 1.7} 29.7" stroke="#a9b0b9" stroke-width="1" transform="rotate(${a} ${x} 35)"/>`).join("") + `<circle cx="${x}" cy="35" r="1.4" fill="#c9ced4"/>`;
+  return `<svg viewBox="0 0 120 46" aria-hidden="true">
+    <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset=".2" stop-color="#fff" stop-opacity=".3"/><stop offset=".48" stop-color="#fff" stop-opacity=".08"/><stop offset=".62" stop-color="#000" stop-opacity=".08"/><stop offset="1" stop-color="#000" stop-opacity=".5"/></linearGradient></defs>
+    <ellipse cx="60" cy="43" rx="55" ry="1.8" fill="#000" opacity=".55"/>
+    <path d="${T.body}" fill="${color}"/><path d="${T.body}" fill="url(#${id})" stroke="rgba(255,255,255,.3)" stroke-width=".5"/>
+    <path d="${T.roof}" fill="none" stroke="#0a0e13" stroke-width="1.3"/>
+    <path d="${T.glass}" fill="#0d141b" stroke="#05080b" stroke-width=".7"/>
+    <path d="${T.pillar}" stroke="#04070a" stroke-width="1.6"/><path d="${T.rear}" fill="none" stroke="#04070a" stroke-width=".9"/>
+    <path d="M12 26 C40 24.3 78 24.8 104 28" fill="none" stroke="rgba(255,255,255,.26)" stroke-width=".5"/>
+    <path d="M55 22.2 C55.8 27 55.8 32 55 37.200M82 21.5 C83.5 26 83.5 31 82 35.500M33 20.8 C31.5 24 34 27.5 38 31" fill="none" stroke="rgba(0,0,0,.4)" stroke-width=".5"/>
+    <path d="M40 25.800H45M62.5 26H67.5" stroke="rgba(0,0,0,.45)" stroke-width=".7"/>
+    <path d="M37.5 38H86" stroke="#07090c" stroke-width="1.5"/>
+    <path d="M77 21.6 C78 19.5 81 19.5 81.5 21.3 L81 22.6 L77.5 22.6 Z" fill="#0b0f14"/>
+    <path d="${T.lamp}" fill="#f1f8ff"/><path d="${T.tail}" fill="#e0262d"/>
+    ${wheel(27.8)}${wheel(96)}
   </svg>`;
 }
 
