@@ -8093,13 +8093,57 @@ def plan_route(to: str = Query(..., min_length=1),
 # --- Web push notifications -------------------------------------------------
 
 
+def _google_map(session: Session) -> tuple[str, str, str]:
+    """(key, map id, where the key came from: "app", "server" or "")."""
+    env = (get_settings().google_maps_key or "").strip()
+    try:
+        own = _json_mod.loads(state.get(session, state.GOOGLE_MAP_KEY) or "null")
+    except ValueError:
+        own = None
+    if isinstance(own, dict):
+        key = str(own.get("key") or "")
+        return key or env, str(own.get("map_id") or ""), "app" if key else "server" if env else ""
+    return env, (get_settings().google_maps_map_id or "").strip(), "server" if env else ""
+
+
+@router.get("/map-key")
+def map_key(session: Session = Depends(get_session)) -> dict:
+    """What the Google map form shows: the key's last 4 characters only."""
+    key, map_id, source = _google_map(session)
+    return {"set": bool(key), "ends": key[-4:], "map_id": map_id, "source": source,
+            "in_app": bool(state.get(session, state.GOOGLE_MAP_KEY))}
+
+
+@router.post("/map-key")
+def map_key_save(payload: dict = Body(...), session: Session = Depends(get_session)) -> dict:
+    """Keep a Google Maps key and Map ID typed in the app, used at once. A blank
+    key keeps the one there is; {"remove": true} goes back to the server's own
+    setting, or to the Saver map."""
+    if payload.get("remove") is True:
+        state.put(session, state.GOOGLE_MAP_KEY, "")
+        session.commit()
+        return map_key(session)
+    key = re.sub(r"\s", "", str(payload.get("key") or ""))
+    map_id = re.sub(r"\s", "", str(payload.get("map_id") or ""))
+    if key and not re.fullmatch(r"AIza[A-Za-z0-9_-]{20,80}", key):
+        raise HTTPException(400, "That does not look like a Google key. It starts with AIza.")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{0,64}", map_id):
+        raise HTTPException(400, "That does not look like a Map ID.")
+    now, _, source = _google_map(session)
+    if not key and not now:
+        raise HTTPException(400, "Paste the Google key first.")
+    state.put(session, state.GOOGLE_MAP_KEY,
+              _json_mod.dumps({"key": key or (now if source == "app" else ""), "map_id": map_id}))
+    session.commit()
+    return map_key(session)
+
+
 @router.get("/map-config")
-def map_config():
+def map_config(session: Session = Depends(get_session)):
     """What the Live page's map is drawn with: the Google Maps key when one is
     set (a browser key, restricted to this site in Google Cloud, so it is
     public by design), else none and the page uses CARTO's tiles."""
-    key = (get_settings().google_maps_key or "").strip()
-    map_id = (get_settings().google_maps_map_id or "").strip()
+    key, map_id, _ = _google_map(session)
     carto = (get_settings().carto_key or "").strip()
     return {"google_key": key or None, "traffic": bool(key),
             "map_id": (map_id or None) if key else None, "heading_up": bool(key and map_id),

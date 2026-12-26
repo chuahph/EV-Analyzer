@@ -403,14 +403,10 @@ translucent so the traffic shows through it). To get a key:
 4. For a map that turns with the car: **Google Maps Platform → Map management →
    Create Map ID**, any name, Map type **JavaScript**, **Vector** (tick Tilt and
    Rotation) → Save.
-5. In [Google Cloud Shell](https://shell.cloud.google.com), paste the setup line
-   with `map` at the end. It asks for the key and the Map ID and restarts the app:
-   ```bash
-   bash <(curl -sL https://chuahph.github.io/EV-Analyzer/setup) map
-   ```
-   If the server was not made with the setup line (an older install that was
-   moved), type this in its SSH window instead:
-   `sudo ev set GOOGLE_MAPS_KEY=<key> GOOGLE_MAPS_MAP_ID=<id>`
+5. In the app: **🗺️ Google map** at the bottom of the dashboard, paste the key and
+   the Map ID, **Save**. It is kept in the app's database and used at once.
+   (`GOOGLE_MAPS_KEY` and `GOOGLE_MAPS_MAP_ID` in the settings work too, or the
+   setup line with `map` at the end; what is typed in the app comes first.)
 
 With a Map ID the map is Google's vector map and turns with the car, the road
 ahead up, the car's arrow drawn by the page low in the map (78% of the way
@@ -894,7 +890,7 @@ scripts/telemetry/
                     The app serves all three itself (/vm, /car and
                     /scripts/telemetry/bridge.py), from the code it runs, so
                     a relay is only ever built from your own fork.
-tests/              pytest suite (798 tests)
+tests/              pytest suite (799 tests)
 ```
 
 ## Tests

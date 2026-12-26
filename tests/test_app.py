@@ -14263,6 +14263,8 @@ def test_map_config_names_the_google_key_only_when_set():
 
     settings = get_settings()
     old = settings.google_maps_key
+    from app.database import init_db
+    init_db()
     try:
         client = TestClient(app)
         settings.google_maps_key = ""
@@ -15506,3 +15508,41 @@ def test_a_drive_the_car_kept_and_sent_later_stays_one_trip():
     assert not late.get("open")
     charge = {"open": {"ts": now - 4200}, "last": dict(last), "catch": now - 5}
     assert sync_mod.settle_charge(charge, now) is None and charge["open"]
+
+
+def test_the_google_map_key_can_be_typed_in_the_app(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.database import init_db
+    from app.main import app
+
+    init_db()
+    s = get_settings()
+    monkeypatch.setattr(s, "app_passcode", "")
+    monkeypatch.setattr(s, "google_maps_key", "")
+    monkeypatch.setattr(s, "google_maps_map_id", "")
+    c = TestClient(app)
+    key = "AIza" + "x" * 31 + "9876"
+    cfg = lambda: (lambda d: (d["google_key"], d["map_id"]))(c.get("/api/map-config").json())
+    try:
+        assert c.post("/api/map-key", json={"map_id": "abc"}).status_code == 400      # no key at all
+        assert c.post("/api/map-key", json={"key": "nope"}).status_code == 400
+        assert c.post("/api/map-key", json={"key": key, "map_id": "a b<"}).status_code == 400
+        assert cfg() == (None, None)
+        r = c.post("/api/map-key", json={"key": f" {key}\n", "map_id": " abc123 "}).json()
+        assert r["ends"] == "9876" and key not in str(r)
+        assert cfg() == (key, "abc123")
+        c.post("/api/map-key", json={"key": "", "map_id": ""})                        # keeps the key
+        assert cfg() == (key, None)
+        # The app's comes before the server's own; removed, the server's is back.
+        monkeypatch.setattr(s, "google_maps_key", "AIzaServer")
+        monkeypatch.setattr(s, "google_maps_map_id", "srv")
+        assert cfg() == (key, None)
+        assert c.post("/api/map-key", json={"remove": True}).json()["source"] == "server"
+        assert cfg() == ("AIzaServer", "srv")
+        # A Map ID alone goes with the server's key, which is not copied.
+        c.post("/api/map-key", json={"map_id": "mine"})
+        assert cfg() == ("AIzaServer", "mine")
+        assert c.get("/api/map-key").json()["source"] == "server"
+    finally:
+        c.post("/api/map-key", json={"remove": True})

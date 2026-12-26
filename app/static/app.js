@@ -9312,6 +9312,48 @@ new MutationObserver(() => {
   if (v && !v.paused && document.getElementById("setup-modal").classList.contains("hidden")) v.pause();
 }).observe(document.getElementById("setup-modal"), { attributes: true, attributeFilter: ["class"] });
 
+// The Google map's key, typed in the app instead of on the server.
+async function mapKeyOpen() {
+  const say = document.getElementById("mapkey-say"), key = document.getElementById("mapkey-key");
+  key.value = ""; key.placeholder = "AIza…"; say.textContent = "";
+  document.getElementById("mapkey-id").value = "";
+  document.getElementById("mapkey-remove").classList.add("hidden");
+  openModal("mapkey-modal");
+  try {
+    const r = await fetch("/api/map-key", { cache: "no-store" });
+    if (!r.ok) throw new Error();
+    const m = await r.json();
+    if (m.set) { key.placeholder = `Saved, ends in ${m.ends}`; say.textContent = "A key is set. Leave it empty to keep it."; }
+    document.getElementById("mapkey-id").value = m.map_id || "";
+    document.getElementById("mapkey-remove").classList.toggle("hidden", !m.in_app);
+  } catch (_) { say.textContent = "No answer from the server. Check your signal and try again."; }
+}
+async function mapKeySend(body) {
+  const say = document.getElementById("mapkey-say");
+  say.textContent = "Saving…";
+  try {
+    const r = await fetch("/api/map-key", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { say.textContent = d.detail || "Not saved. Try again."; return; }
+    // Google's map script takes its key once per page.
+    say.textContent = d.set ? "Saved. Loading… A new key can take 5 minutes to work." : "Removed. Loading…";
+    setTimeout(() => location.reload(), 1800);
+  } catch (_) { say.textContent = "No answer from the server. Check your signal and try again."; }
+}
+if (!STATIC_MODE) {
+  document.querySelectorAll("[data-map-key]").forEach((b) => {
+    b.classList.remove("hidden");
+    b.addEventListener("click", () => { closeModal("setup-modal"); mapKeyOpen(); });
+  });
+  document.getElementById("mapkey-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    mapKeySend({ key: document.getElementById("mapkey-key").value, map_id: document.getElementById("mapkey-id").value });
+  });
+  document.getElementById("mapkey-remove").addEventListener("click", () => {
+    if (confirm("Remove the Google key saved in the app?")) mapKeySend({ remove: true });
+  });
+}
+
 // Generic close handlers (× button and backdrop click).
 document.querySelectorAll(".modal").forEach((m) => {
   m.addEventListener("click", (e) => {

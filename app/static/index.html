@@ -444,19 +444,16 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
               </ol>
               <p><strong>E · Give both to your app</strong></p>
               <ol>
-                <li><strong>Set up with the 5 steps above:</strong> open
-                  <strong>shell.cloud.google.com</strong> and paste this. It asks for the key and the
-                  Map ID.
-                  <span class="gs-paste"><code>bash &lt;(curl -sL https://chuahph.github.io/EV-Analyzer/setup) map</code><button type="button" class="btn btn-mini" data-copy-line>Copy</button></span></li>
-                <li>Check <code>https://&lt;your-app&gt;/api/map-config</code>: it should show your
-                  key, <code>"traffic": true</code> and <code>"heading_up": true</code>.</li>
+                <li>In your own app, tap <strong>🗺️ Google map</strong> at the bottom of the dashboard
+                  <button type="button" class="btn btn-mini hidden" data-map-key>Open it</button>,
+                  paste the key and the Map ID, and tap <strong>Save</strong>.</li>
                 <li>Open the dashboard, turn the phone sideways → <strong>Live</strong> → swipe to
                   <strong>Map</strong> (or Cockpit, Round Mix, Dial). Pull down to refresh first.
                   Google can take up to 5 minutes to activate a new key.</li>
               </ol>
               <p class="gs-note">🔒 <strong>The key is shown to the browser</strong> — that is how
                 Google's maps work — which is why B locks it to your app's address and to the one
-                API. Without <code>GOOGLE_MAPS_MAP_ID</code> the Google map stays north-up; without
+                API. Without a Map ID the Google map stays north-up; without
                 either, the free Saver map is used, turned the same way.</p>
               <p class="gs-note gs-note-warn">🧭 <strong>No blue route line?</strong> With a
                 destination set in the car, open <code>https://&lt;your-app&gt;/api/live/route</code>.
@@ -837,6 +834,7 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
       <button id="btn-notify" class="btn hidden">🔔 Notifications</button>
       <button id="btn-notify-test" class="btn hidden" title="Send a test notification to this device">✉️ Send test</button>
       <button id="btn-places" class="btn hidden">📍 Places</button>
+      <button type="button" class="btn hidden" data-map-key>🗺️ Google map</button>
       <button id="btn-service" class="btn hidden">🔧 Service &amp; Tyres</button>
       <button id="btn-add-charge" class="btn hidden">🔌 Add Historical Charge</button>
       <button id="btn-rates" class="btn hidden">💰 Rates</button>
@@ -858,6 +856,29 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
         <button id="places-use-location" class="btn" title="Use this device's current GPS location">📡 Use my location</button>
         <span id="places-status" class="status"></span>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal: the Google map's key -->
+  <div id="mapkey-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="mapkey-title">
+    <div class="modal-card">
+      <button class="modal-close" data-close aria-label="Close">×</button>
+      <h2 id="mapkey-title">🗺️ Google map</h2>
+      <p class="modal-sub">
+        For Google's map with live traffic on the Live page. How to make both is in
+        the Setup Guide, under Extra. Without a key the free Saver map is used.
+      </p>
+      <form id="mapkey-form" autocomplete="off">
+        <label class="field">Google Maps key
+          <input type="text" id="mapkey-key" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="AIza…"></label>
+        <label class="field">Map ID (optional: turns the map with the car)
+          <input type="text" id="mapkey-id" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+        <p id="mapkey-say" class="modal-sub" role="status"></p>
+        <div class="modal-actions">
+          <button type="button" id="mapkey-remove" class="btn hidden">Remove</button>
+          <button type="submit" class="btn btn-accent">Save</button>
+        </div>
+      </form>
     </div>
   </div>
 
