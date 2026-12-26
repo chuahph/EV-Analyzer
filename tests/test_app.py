@@ -15628,3 +15628,24 @@ def test_telegram_and_alert_levels_are_set_in_the_app(monkeypatch):
         with SessionLocal() as db:
             state.put(db, state.APP_SETTINGS_KEY, "")
             db.commit()
+
+
+def test_the_owners_photo_of_the_car(seeded):
+    """Shown on the car's card: set, replaced under a new address, removed."""
+    jpg = b"\xff\xd8\xff\xe0" + b"c" * 300
+    with TestClient(app) as client:
+        assert client.get("/api/vehicles").json()[0]["photo"] is None
+
+        def put(data):
+            return client.post("/api/car-photo", files={"file": ("car.jpg", data, "image/jpeg")})
+
+        assert put(b"hello").status_code == 415
+        first = put(jpg).json()["photo"]
+        assert client.get("/api/vehicles").json()[0]["photo"] == first
+        assert client.get(first).content == jpg
+        second = put(jpg + b"2").json()["photo"]
+        assert second != first and client.get(second).content == jpg + b"2"
+        assert client.post("/api/car-photo?vin=NOSUCHCAR", files={"file": ("c.jpg", jpg, "image/jpeg")}).status_code == 404
+        assert client.delete("/api/car-photo").status_code == 200
+        assert client.get("/api/vehicles").json()[0]["photo"] is None
+        assert client.get(second).status_code == 404

@@ -1657,23 +1657,62 @@ function carPaintColor(trim) {
 function carBodyType(model) {
   return /model\s*[yx]/i.test(String(model || "")) ? "suv" : "sedan";
 }
-// A minimal side-profile car icon built from rects/circles (no hand-drawn
-// path data to get subtly wrong) — body colour follows the resolved paint;
-// a translucent white stroke keeps the silhouette visible against both
-// very dark and very light paints once it sits on the icon box's own
-// dark background.
+// The car from the side, in its paint: the arched roof and short nose of a
+// Model 3 or S, the taller, rounder tail of a Y or X. Drawn here, as Tesla
+// gives no picture; the owner's own photo takes its place (carPhoto).
 function carIconSvg(color, bodyType) {
-  const cabin = bodyType === "suv"
-    ? `<rect x="6" y="2" width="20" height="8" rx="3"/>`
-    : `<rect x="9" y="4" width="14" height="7" rx="3"/>`;
-  return `<svg viewBox="0 0 32 20" width="30" height="19" aria-hidden="true">
-    <g fill="${color}" stroke="rgba(255,255,255,.28)" stroke-width="0.6">
-      <rect x="2" y="10" width="28" height="6" rx="3"/>
-      ${cabin}
-    </g>
-    <circle cx="9" cy="17" r="3" fill="#171b22" stroke="rgba(255,255,255,.2)" stroke-width="0.5"/>
-    <circle cx="23" cy="17" r="3" fill="#171b22" stroke="rgba(255,255,255,.2)" stroke-width="0.5"/>
+  const suv = bodyType === "suv";
+  const body = suv
+    ? "M5 32 C3.5 29 4 24 6.5 21.5 C8 17 12 12.5 19 9 C28 4.5 40 3 52 3.6 C66 4.300 76 9.5 85 17 C96 18.2 107 20 112.5 23.5 C116 26 116.5 29.5 115 32.5 L107 34 L13 34 Z"
+    : "M4.5 31.5 C3 28.5 3.6 24.5 6 22.5 C7.5 20.2 9 18.800 12 18 C20 13 31 8 47 7.6 C61 7.400 72 11.5 82 18.6 C95 19.6 107 21.2 112.5 24.300 C116 26.5 116.5 29.7 115 32.300 L107 33.800 L13 33.800 Z";
+  const glass = suv
+    ? "M17 17.5 C23 10.5 34 6.6 50 6.7 C62 6.900 71 11.400 78.5 17.6 C60 19 36 19 17 17.5 Z"
+    : "M20 18.300 C27 13.400 36 10.5 48 10.400 C59 10.400 68 13.6 75.5 18.800 C58 19.900 38 19.800 20 18.300 Z";
+  const id = "cg" + (carIconSvg.n = (carIconSvg.n || 0) + 1);
+  const wheel = (x) => `<circle cx="${x}" cy="32" r="8.6" fill="#07090d"/><circle cx="${x}" cy="32" r="6.2" fill="#8d949c"/><circle cx="${x}" cy="32" r="5" fill="#2a2f36"/>` +
+    [0, 72, 144, 216, 288].map((a) => `<path d="M${x} 32V26.6" stroke="#aeb5bd" stroke-width="1.7" transform="rotate(${a} ${x} 32)"/>`).join("") + `<circle cx="${x}" cy="32" r="1.5" fill="#c9ced4"/>`;
+  return `<svg viewBox="0 0 120 43" aria-hidden="true">
+    <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".45" stop-color="#fff" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".42"/></linearGradient></defs>
+    <ellipse cx="60" cy="40" rx="54" ry="2.2" fill="#000" opacity=".5"/>
+    <path d="${body}" fill="${color}"/><path d="${body}" fill="url(#${id})" stroke="rgba(255,255,255,.32)" stroke-width=".6"/>
+    <path d="${glass}" fill="#0c1218" stroke="rgba(255,255,255,.18)" stroke-width=".5"/>
+    <path d="M${suv ? "49 6.7L50.5 18.5" : "48 10.400L49.5 19.5"}" stroke="${color}" stroke-width="1.5"/>
+    <path d="M9 24.5 C34 22.6 80 22.6 108 26" fill="none" stroke="rgba(255,255,255,.22)" stroke-width=".6"/>
+    <path d="M104 23.2 L112.800 25.6 L107 25.6 Z" fill="#eaf6ff"/><path d="M5.400 24.2 L13 23 L12 25.300 L5 26 Z" fill="#e5383b"/>
+    ${wheel(25)}${wheel(94)}
   </svg>`;
+}
+
+// A photo of the car chosen from the phone, shrunk and kept on the server.
+async function carPhotoSmall(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const k = Math.min(1, 900 / Math.max(bmp.width, bmp.height)), c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("no picture"))), "image/jpeg", 0.82));
+}
+function carPhotoPick(vin, say) {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = "image/*"; inp.hidden = true;
+  document.body.append(inp);
+  inp.addEventListener("cancel", () => inp.remove());
+  inp.addEventListener("change", async () => {
+    const f = inp.files && inp.files[0];
+    inp.remove();
+    if (!f) return;
+    say("Saving the photo…");
+    let blob;
+    try { blob = await carPhotoSmall(f); } catch (_) { say("This photo cannot be read. Try another one."); return; }
+    const fd = new FormData();
+    fd.append("file", blob, "car.jpg");
+    try {
+      const r = await fetch("/api/car-photo?vin=" + encodeURIComponent(vin || ""), { method: "POST", body: fd });
+      if (!r.ok) throw new Error();
+      say("Photo saved. It is on the first page.");
+      renderHome();
+    } catch (_) { say("The photo was not saved. Check your signal and try again."); }
+  });
+  inp.click();
 }
 
 function carCard(car) {
@@ -1681,7 +1720,14 @@ function carCard(car) {
   btn.className = "car-card";
   const ico = document.createElement("span");
   ico.className = "car-card-ico";
-  ico.innerHTML = carIconSvg(carPaintColor(car.trim), carBodyType(car.model));
+  const drawn = () => { ico.innerHTML = carIconSvg(carPaintColor(car.trim), carBodyType(car.model)); };
+  if (car.photo) {
+    const pic = document.createElement("img");
+    pic.alt = "";
+    pic.onerror = drawn;
+    pic.src = car.photo;
+    ico.append(pic);
+  } else drawn();
   const main = document.createElement("span");
   main.className = "car-card-main";
   const name = document.createElement("span");
@@ -1708,7 +1754,17 @@ function carCard(car) {
   }
   btn.append(ico, main, go);
   btn.addEventListener("click", () => openCar(car.vin));
-  return btn;
+  if (!realVin || car.photo) return btn;
+  // No photo yet: a small camera on the picture. Later it is changed in Settings.
+  const wrap = document.createElement("div"), add = document.createElement("button");
+  wrap.className = "car-card-wrap";
+  add.type = "button";
+  add.className = "car-card-add";
+  add.textContent = "📷";
+  add.setAttribute("aria-label", `Add a photo of ${car.name || "your car"}`);
+  add.addEventListener("click", () => carPhotoPick(car.vin, (t) => { sub.textContent = t; }));
+  wrap.append(btn, add);
+  return wrap;
 }
 
 // Populate the landing page: app version/clock (handled by the clock/build
@@ -9442,6 +9498,13 @@ if (!STATIC_MODE) {
     setEl("tg-chats").replaceChildren(); setSay(""); openModal("settings-modal");
     try { setShow(await setCall("/settings")); } catch (e) { setSay(e.message); }
   });
+  setEl("carpic-pick").addEventListener("click", () => carPhotoPick("", setSay));
+  setEl("carpic-del").addEventListener("click", (e) => setDo(e.currentTarget, "Removing…", async () => {
+    const r = await fetch("/api/car-photo", { method: "DELETE" });
+    if (!r.ok) throw new Error("Not removed. Try again.");
+    renderHome();
+    return "Photo removed. The drawing is back on the first page.";
+  }));
   setEl("tg-find").addEventListener("click", (e) => setDo(e.currentTarget, "Asking Telegram…", async () => {
     const box = setEl("tg-chats"), token = setEl("tg-token").value.trim();
     box.replaceChildren();

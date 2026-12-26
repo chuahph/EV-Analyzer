@@ -14,6 +14,7 @@ class VehicleOut(BaseModel):
     trim: str
     rated_range_km: float
     battery_capacity_kwh: float
+    photo: str | None = None      # address of the owner's own photo of it
 
     class Config:
         from_attributes = True

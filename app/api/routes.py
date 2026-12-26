@@ -40,7 +40,7 @@ from ..config import get_settings
 from .. import database as db
 from ..database import engine, get_session
 from ..importer import ImportError_, parse_upload
-from ..models import (ArrivalTailSample, BatteryReading, Charge, Drive, ParkPhoto, Place, TraceChunk,
+from ..models import (ArrivalTailSample, BatteryReading, CarPhoto, Charge, Drive, ParkPhoto, Place, TraceChunk,
                       SecurityEvent, ServiceRecord, Vehicle)
 from ..schemas import ChargeOut, DriveOut, VehicleOut
 
@@ -5705,6 +5705,67 @@ def _park_spot_line(session: Session, vehicle: Vehicle | None) -> str:
             + " is in the app (Where I parked).")
 
 
+def _read_photo(file: UploadFile) -> tuple[bytes, str]:
+    data = file.file.read(PARK_PHOTO_MAX_BYTES + 1)
+    if len(data) > PARK_PHOTO_MAX_BYTES:
+        raise HTTPException(413, "Photo too large.")
+    if data[:3] == b"\xff\xd8\xff":
+        return data, "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return data, "image/png"
+    if data[8:12] == b"WEBP":
+        return data, "image/webp"
+    raise HTTPException(415, "Not a JPEG, PNG or WebP photo.")
+
+
+def _car_photo_url(vehicle_id: int, at: int) -> str:
+    return f"/api/car-photo/{vehicle_id}.jpg?v={at}"
+
+
+def _car_by_vin(session: Session, vin: str) -> Vehicle:
+    if not vin:
+        return _first_vehicle(session)
+    v = session.scalars(select(Vehicle).where(Vehicle.vin == vin)).first()
+    if v is None:
+        raise HTTPException(404, "No such car.")
+    return v
+
+
+@router.post("/car-photo")
+def car_photo_set(file: UploadFile = File(...), vin: str = Query("", max_length=32),
+                  session: Session = Depends(get_session)):
+    """The owner's own photo of a car, for its card on the first page."""
+    data, mime = _read_photo(file)
+    car = _car_by_vin(session, vin)
+    at = int(time.time())
+    p = session.get(CarPhoto, car.id)
+    if p is None:
+        session.add(CarPhoto(vehicle_id=car.id, at=at, mime=mime, data=data))
+    else:
+        at = max(at, p.at + 1)
+        p.at, p.mime, p.data = at, mime, data
+    session.commit()
+    return {"photo": _car_photo_url(car.id, at)}
+
+
+@router.delete("/car-photo")
+def car_photo_delete(vin: str = Query("", max_length=32), session: Session = Depends(get_session)):
+    p = session.get(CarPhoto, _car_by_vin(session, vin).id)
+    if p is not None:
+        session.delete(p)
+        session.commit()
+    return {"photo": None}
+
+
+@router.get("/car-photo/{vehicle_id}.jpg")
+def car_photo_image(vehicle_id: int, session: Session = Depends(get_session)):
+    p = session.get(CarPhoto, vehicle_id)
+    if p is None:
+        raise HTTPException(404, "No such photo.")
+    return Response(content=p.data, media_type=p.mime,
+                    headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
 @router.post("/park-photo")
 def park_photo_add(
     file: UploadFile = File(...),
@@ -5723,17 +5784,7 @@ def park_photo_add(
     A plain def, as every route here that touches the database: FastAPI runs
     it on the thread pool, so the session and _LIVE_LOCK never hold up the
     event loop the live stream runs on."""
-    data = file.file.read(PARK_PHOTO_MAX_BYTES + 1)
-    if len(data) > PARK_PHOTO_MAX_BYTES:
-        raise HTTPException(413, "Photo too large.")
-    if data[:3] == b"\xff\xd8\xff":
-        mime = "image/jpeg"
-    elif data[:8] == b"\x89PNG\r\n\x1a\n":
-        mime = "image/png"
-    elif data[8:12] == b"WEBP":
-        mime = "image/webp"
-    else:
-        raise HTTPException(415, "Not a JPEG, PNG or WebP photo.")
+    data, mime = _read_photo(file)
     vehicle = _first_vehicle(session)
     # Taken a while ago and kept on the phone (no signal underground): where
     # the car is now may not be where the photo was taken, so the phone's
@@ -6694,7 +6745,13 @@ def refresh_link(session: Session = Depends(get_session)):
 
 @router.get("/vehicles", response_model=list[VehicleOut])
 def list_vehicles(session: Session = Depends(get_session)):
-    return session.scalars(select(Vehicle).order_by(Vehicle.id)).all()
+    photos = dict(session.execute(select(CarPhoto.vehicle_id, CarPhoto.at)).tuples().all())
+    out = []
+    for v in session.scalars(select(Vehicle).order_by(Vehicle.id)).all():
+        o = VehicleOut.model_validate(v)
+        o.photo = _car_photo_url(v.id, photos[v.id]) if v.id in photos else None
+        out.append(o)
+    return out
 
 
 @router.get("/compare")

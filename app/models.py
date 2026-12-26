@@ -696,6 +696,19 @@ class CarDay(Base):
     software: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 
+class CarPhoto(Base):
+    """The owner's own photo of the car, shown on its card on the first page.
+    Tesla's API gives no picture, and its web configurator draws newer cars
+    (the 2024 Model 3) as the model before."""
+
+    __tablename__ = "car_photos"
+
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), primary_key=True)
+    at: Mapped[int] = mapped_column(Integer)       # epoch, in its address: a new photo is fetched
+    mime: Mapped[str] = mapped_column(String(24), default="image/jpeg")
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
 class ParkPhoto(Base):
     """A photo of where the car was parked, taken on the phone with one tap
     on the parked Live page (the bay, the pillar number, the level sign).
