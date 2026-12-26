@@ -442,6 +442,7 @@ const spotQ = {
   waiting() { try { return localStorage.getItem("spotQn") !== "0"; } catch (_) { return true; } },
   async add(rec) { const r = await this.run("readwrite", (st) => st.add(rec)); this._n(1); return r; },
   async all() { const r = await this.run("readonly", (st) => st.getAll()); try { localStorage.setItem("spotQn", String((r || []).length)); } catch (_) { /* private mode */ } return r; },
+  async has(id) { return !!(await this.run("readonly", (st) => st.getKey(id))); },
   async del(id) { const r = await this.run("readwrite", (st) => st.delete(id)); this._n(-1); return r; },
 };
 let spotFlushing = false;
@@ -453,7 +454,7 @@ async function spotFlush() {
     try { dels = JSON.parse(localStorage.getItem("spotDelLater") || "[]"); } catch (_) { /* private mode */ }
     for (const id of dels.slice()) {
       let r;
-      try { r = await fetch(`/api/park-photo/${id}`, { method: "DELETE" }); } catch (_) { break; }
+      try { r = await spotFetch(`/api/park-photo/${id}`, { method: "DELETE" }, 15000); } catch (_) { break; }
       if (r.ok || r.status === 404) {
         dels = dels.filter((x) => x !== id);
         try { localStorage.setItem("spotDelLater", JSON.stringify(dels)); } catch (_) { /* private mode */ }
@@ -461,22 +462,8 @@ async function spotFlush() {
     }
     const recs = spotQ.waiting() ? await spotQ.all() : [];
     for (const r of recs || []) {
-      const fd = new FormData();
-      fd.append("file", r.blob, "spot.jpg");
-      let res;
-      try { res = await fetch(`/api/park-photo${spotQuery(r.meta, true)}`, { method: "POST", body: fd }); } catch (_) { break; }
-      if (res.ok) {
-        const j = await res.json();
-        await spotQ.del(r.id);
-        // Now on the server: a short stop found later deletes it there.
-        const la = spotLastAuto();
-        if (la && la.qid === r.id) spotLastAuto({ ...la, qid: null, id: j.saved.id });
-        // Only as the spot if it is the newest; the next refresh says for sure.
-        if (lastData && lastData.park_spot && j.saved.ts >= lastData.park_spot.ts) lastData.park_spot = Object.assign({ moved: false, away_km: 0 }, j.saved);
-        if (lastData) renderKpis(lastData);
-      } else if (res.status >= 400 && res.status < 500) {
-        await spotQ.del(r.id);   // refused for good (not a photo): drop it
-      } else break;
+      if (spotSending.has(r.id)) continue;
+      if ((await spotSend(r.id, r.blob, r.meta, true)).went === "no") break;
     }
   } catch (_) { /* tried again later */ }
   spotFlushing = false;
@@ -487,36 +474,73 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 setInterval(() => spotFlush(), 30000);
 setTimeout(() => spotFlush(), 5000);
 
+// A request given up on after ms: on a signal too weak to answer, one can hang
+// for a minute without failing.
+async function spotFetch(url, opt, ms) {
+  const ctl = new AbortController(), limit = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { ...opt, signal: ctl.signal });
+    return { ok: r.ok, status: r.status, body: await r.text() };
+  } finally { clearTimeout(limit); }
+}
+// Sends a photo kept on the phone (qid; null when it could not be kept).
+// went: "yes", "refused" (not a photo; dropped) or "no" (still on the phone,
+// tried again by spotFlush; the server knows a photo it has had already).
+const SPOT_SEND_MS = 60000, SPOT_SEND_WAIT_MS = 2000;
+const spotSending = new Set();
+async function spotSend(qid, blob, meta, kept) {
+  if (qid != null) spotSending.add(qid);
+  try {
+    const fd = new FormData();
+    fd.append("file", blob, "spot.jpg");
+    let res;
+    try { res = await spotFetch(`/api/park-photo${spotQuery(meta, kept)}`, { method: "POST", body: fd }, SPOT_SEND_MS); } catch (_) { return { went: "no", why: "no signal" }; }
+    if (!res.ok) {
+      // Only what no later try can mend: signed out (401) keeps the photo.
+      if (![400, 413, 415, 422].includes(res.status)) return { went: "no", why: `server answered ${res.status}` };
+      if (qid != null) await spotQ.del(qid);
+      return { went: "refused", why: res.body || res.status };
+    }
+    const p = JSON.parse(res.body).saved;
+    if (qid != null) {
+      // Deleted (or retaken) while it was being sent: not wanted there either.
+      if (!(await spotQ.has(qid))) { spotRemove({ id: p.id }); return { went: "yes", saved: p, gone: true }; }
+      await spotQ.del(qid);
+      // Now on the server: a short stop found later, or a Retake, deletes it there.
+      const la = spotLastAuto(), run = spotAuto.run;
+      if (la && la.qid === qid) spotLastAuto({ ...la, qid: null, id: p.id });
+      if (run && run.qid === qid) { run.qid = null; run.id = p.id; }
+    }
+    // Only as the spot if it is the newest; the next refresh says for sure.
+    if (lastData && !(lastData.park_spot && lastData.park_spot.ts > p.ts)) lastData.park_spot = Object.assign({ moved: false, away_km: 0 }, p);
+    if (lastData && p.drive_id != null) (lastData.park_photos_by_trip ||= {})[p.drive_id] = p.id;
+    if (lastData) renderKpis(lastData);
+    return { went: "yes", saved: p };
+  } catch (_) { return { went: "no", why: "no answer" }; } finally { if (qid != null) spotSending.delete(qid); }
+}
+// Kept on the phone first, then sent: with hardly any signal the sending could
+// hang, the box saying "Saving…" and the photo lost if the app was closed
+// (26 Dec, 8:03 pm). Answered within SPOT_SEND_WAIT_MS it is "saved", else it
+// is "on the phone" and goes on being sent.
 async function spotUpload(file, auto, meta) {
   spot.busy = true; spotSay("Saving…");
   // A photo taken by hand this park: no Auto Spot after it.
   if (!auto && typeof spotAuto !== "undefined") spotAuto.armed = false;
   const m = meta || spotMeta();
-  let blob = file;
+  const done = (say, out) => { spot.busy = false; spotSay(say); return out; };
   try {
-    blob = auto ? file : await spotShrink(file);
-    const fd = new FormData();
-    fd.append("file", blob, "spot.jpg");
-    let res;
-    try {
-      res = await fetch(`/api/park-photo${spotQuery(m)}`, { method: "POST", body: fd });
-    } catch (netErr) {
-      // No signal: kept on the phone, sent with its own time and place once
-      // there is (spotFlush).
-      if (!window.indexedDB) throw netErr;
-      const qid = await spotQ.add({ blob, meta: m });
-      spot.busy = false; spotSay("Saved on phone ✓ · uploads when online");
-      return { queued: true, qid, url: URL.createObjectURL(blob) };
+    const blob = auto ? file : await spotShrink(file);
+    let qid = null;
+    if (window.indexedDB) {
+      try { qid = await Promise.race([spotQ.add({ blob, meta: m }), new Promise((r) => setTimeout(r, 3000, null))]); } catch (_) { /* no room, private mode: sent directly */ }
     }
-    if (!res.ok) throw new Error((await res.text()) || res.status);
-    const j = await res.json();
-    if (lastData) lastData.park_spot = Object.assign({ moved: false, away_km: 0 }, j.saved);
-    if (lastData && j.saved.drive_id != null) (lastData.park_photos_by_trip ||= {})[j.saved.drive_id] = j.saved.id;
-    spot.busy = false; spotSay("Spot saved ✓");
-    return j.saved;
+    const sent = spotSend(qid, blob, m, false);
+    const r = qid == null ? await sent : await Promise.race([sent, new Promise((ok) => setTimeout(ok, SPOT_SEND_WAIT_MS, null))]);
+    if (r && r.went === "yes") return done("Spot saved ✓", r.saved);
+    if (r && (r.went === "refused" || qid == null)) return done("Photo not saved: " + String(r.why).slice(0, 60), null);
+    return done("Saved on phone ✓ · uploads when online", { queued: true, qid });
   } catch (e) {
-    spot.busy = false; spotSay("Photo not saved: " + String(e.message || e).slice(0, 60));
-    return null;
+    return done("Photo not saved: " + String(e.message || e).slice(0, 60), null);
   }
 }
 async function spotOpen(id) {
@@ -652,7 +676,7 @@ async function spotRemove(rec) {
   if (rec.qid != null) { try { await spotQ.del(rec.qid); } catch (_) { /* gone already */ } }
   if (rec.id != null) {
     try {
-      const r = await fetch(`/api/park-photo/${rec.id}`, { method: "DELETE" });
+      const r = await spotFetch(`/api/park-photo/${rec.id}`, { method: "DELETE" }, 15000);
       if (!r.ok && r.status !== 404) spotDelLater(rec.id);
     } catch (_) { spotDelLater(rec.id); }
   }
@@ -1282,7 +1306,7 @@ function spotStillWatch(run, v, msg) {
 async function spotAutoSnap(run, v, frame, view) {
   // frame: a kept frame (a canvas) to save instead of the camera now. view: the
   // main camera's frame, when the one saved came from the wide camera.
-  const box = spotAutoBox(), msg = box.querySelector(".spa-msg");
+  const box = spotAutoBox();
   const src = frame || v;
   const w = frame ? frame.width : v.videoWidth, hgt = frame ? frame.height : v.videoHeight;
   if (!w || !hgt) {
@@ -1297,8 +1321,11 @@ async function spotAutoSnap(run, v, frame, view) {
   c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
   let thumb = null;
   try { thumb = spotThumb(view || src); } catch (_) { /* no thumb: no same-spot check */ }
+  // The photo itself in the box from now on, not the camera switched off (black).
+  c.setAttribute("role", "img"); c.setAttribute("aria-label", "Spot photo just taken");
+  const show = (html) => { box.innerHTML = html; box.prepend(c); };
+  show('<div class="spa-bar"><b>📷 Auto Spot</b><span class="spa-msg">Saving…</span></div>');
   spotAutoRelease(run);
-  msg.textContent = "Saving…";
   const meta = spotMeta();
   const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.72));
   const saved = blob ? await spotUpload(blob, true, meta) : null;
@@ -1309,16 +1336,15 @@ async function spotAutoSnap(run, v, frame, view) {
   // moved on, so that one was a short stop and goes.
   const prevShort = run.notView ? spotLastAuto() : null;
   if (prevShort && (prevShort.id != null || prevShort.qid != null)) {
-    await spotRemove(prevShort);
+    spotRemove(prevShort);   // not waited for: no signal, it is done later
     spotLog("short stop: its photo removed, the car parked further on");
   }
   spotLastAuto({ id: saved.id ?? null, qid: saved.qid ?? null, at: Date.now(), via: run.still ? "still" : "P", thumb });
-  spotLog(saved.queued ? "photo kept on phone (no signal)" : `photo saved #${saved.id}`);
-  box.innerHTML = `<img src="${saved.url}" alt="Spot photo just taken">
-    <div class="spa-bar"><b>${saved.queued ? "Saved on phone ✓" : "Spot saved ✓"}</b>${saved.queued ? '<span class="spa-line">No signal: it uploads once the phone is online</span>' : ""}
+  spotLog(saved.queued ? "photo kept on phone (no answer from the server yet)" : `photo saved #${saved.id}`);
+  show(`<div class="spa-bar"><b>${saved.queued ? "Saved on phone ✓" : "Spot saved ✓"}</b>${saved.queued ? '<span class="spa-line">Weak or no signal: it uploads by itself</span>' : ""}
     <button type="button" data-spa="retake">Retake</button><button type="button" data-spa="delete">Delete</button>
     <button type="button" data-spa="close">OK</button></div>
-    <button type="button" class="spa-off" data-spa="off">Turn Auto Spot off</button>`;
+    <button type="button" class="spa-off" data-spa="off">Turn Auto Spot off</button>`);
   // Saved already: with no tap in SPOT_AUTO_OK_S it closes by itself (OK),
   // the button counting down; Retake or Delete within it still work.
   let left = SPOT_AUTO_OK_S;
@@ -1385,7 +1411,7 @@ document.addEventListener("click", async (e) => {
       const id = run && run.id;
       spotAutoStop();
       if (id) {
-        await fetch(`/api/park-photo/${id}`, { method: "DELETE" });
+        spotRemove({ id });
         if (lastData && lastData.park_spot && lastData.park_spot.id === id) { lastData.park_spot = null; renderKpis(lastData); }
       }
       spotAutoRun(true);
@@ -1393,7 +1419,7 @@ document.addEventListener("click", async (e) => {
       const id = run && run.id;
       spotLastAuto(null);
       if (id) {
-        await fetch(`/api/park-photo/${id}`, { method: "DELETE" });
+        spotRemove({ id });
         if (lastData && lastData.park_spot && lastData.park_spot.id === id) { lastData.park_spot = null; renderKpis(lastData); }
       }
       spotAutoStop("Spot photo deleted", 2500);

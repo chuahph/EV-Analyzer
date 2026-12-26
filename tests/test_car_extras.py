@@ -5,7 +5,7 @@ import json
 import re
 import subprocess
 import time
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -17,6 +17,7 @@ from app.config import get_settings
 from app.database import SessionLocal, init_db
 from app.main import app
 from app.models import CarDay, Drive, Vehicle
+from app.sync import now_local
 
 ROOT, VIN = Path(__file__).resolve().parent.parent, "CARHEALTH00000001"
 
@@ -29,7 +30,7 @@ def car(monkeypatch):
     monkeypatch.setattr(s, "charge_soon_min", 10.0)
     monkeypatch.setattr(routes, "_extras_charging", {})
     monkeypatch.setattr(routes, "_readings", {"n": 0, "at": 0.0})
-    monkeypatch.setattr(car_extras, "now_local", lambda: datetime.now().replace(hour=14))
+    monkeypatch.setattr(car_extras, "now_local", lambda: now_local().replace(hour=14))
     told = []
     monkeypatch.setattr(routes.notifications, "notify", lambda s, title, body, tag=None: told.append((tag, body)) or 0)
     keys = (state.TELEMETRY_LATEST_KEY, state.TELEMETRY_SHADOW_KEY, state.TELEMETRY_CHARGE_SHADOW_KEY,
@@ -101,7 +102,7 @@ def test_teslas_own_tyre_warning_is_told_once(car):
 
 def test_a_slow_leak_is_one_tyre_against_the_others(car):
     client, told, vid = car
-    today = date.today()
+    today = now_local().date()
     with SessionLocal() as db:
         for k in range(1, 8):      # all four move together with the weather
             w = 0.1 * (k % 3)
@@ -140,14 +141,14 @@ def test_charging_says_when_it_ends_and_warns_once(car, monkeypatch):
     _send(client, DetailedChargeState="DetailedChargeStateComplete")
     assert "charge" not in client.get("/api/car-extras").json()
     # Another session, at night: shown, not told.
-    monkeypatch.setattr(car_extras, "now_local", lambda: datetime.now().replace(hour=2))
+    monkeypatch.setattr(car_extras, "now_local", lambda: now_local().replace(hour=2))
     _send(client, DetailedChargeState="DetailedChargeStateCharging", TimeToFullCharge=0.1)
     assert len(told) == 1 and "charge" in client.get("/api/car-extras").json()
 
 
 def test_software_ready_and_wh_per_km_around_a_change(car):
     client, told, vid = car
-    today = date.today()
+    today = now_local().date()
     with SessionLocal() as db:
         for k in range(60, 0, -1):
             db.add(CarDay(vehicle_id=vid, day=today - timedelta(days=k), software="2026.40" if k > 25 else "2026.44"))
@@ -168,7 +169,7 @@ def test_software_ready_and_wh_per_km_around_a_change(car):
 def test_regen_is_the_counters_rise(car):
     client, _, vid = car
     with SessionLocal() as db:
-        db.add(CarDay(vehicle_id=vid, day=date.today() - timedelta(days=10), regen_kwh=1000.0))
+        db.add(CarDay(vehicle_id=vid, day=now_local().date() - timedelta(days=10), regen_kwh=1000.0))
         db.commit()
     _send(client, **PARKED, LifetimeEnergyGainedRegen=1025.5)
     assert client.get("/api/car-extras").json()["regen"] == {"kwh": 25.5, "days": 10}

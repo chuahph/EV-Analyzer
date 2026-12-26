@@ -14910,6 +14910,29 @@ def test_park_photo_kept_on_phone_uses_its_own_time_and_place(seeded):
         client.delete(f"/api/park-photo/{r2.json()['saved']['id']}")
 
 
+def test_a_park_photo_sent_again_is_not_saved_twice(seeded):
+    """On a weak signal the answer can be lost after the photo arrived. The
+    phone sends it again; the same photo at the same time is one photo."""
+    import time as _time
+
+    jpg = b"\xff\xd8\xff\xe0" + b"2" * 500
+    taken = f"{_time.time() - 20:.0f}"
+
+    def send(client, data, q):
+        r = client.post(f"/api/park-photo?{q}", files={"file": ("spot.jpg", data, "image/jpeg")})
+        assert r.status_code == 200, r.text
+        return r.json()["saved"]["id"]
+
+    with TestClient(app) as client:
+        first = send(client, jpg, f"taken={taken}")
+        assert send(client, jpg, f"kept=1&taken={taken}") == first
+        other = send(client, jpg[:-1] + b"3", f"kept=1&taken={taken}")
+        later = send(client, jpg, f"kept=1&taken={float(taken) - 3600:.0f}")
+        assert len({first, other, later}) == 3
+        for i in (first, other, later):
+            client.delete(f"/api/park-photo/{i}")
+
+
 def test_ingest_times_the_climate_readings_so_the_newest_decides():
     """The stored path records when HvacPower and HvacFanSpeed arrived, so a
     trip's climate reading is whichever came last, as on the Live page: a fan

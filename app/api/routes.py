@@ -5764,6 +5764,16 @@ def park_photo_add(
                 place = ""   # only the coordinates again: no name for it
         except Exception:  # noqa: BLE001 - a place name is a nicety
             place = ""
+    # Sent again because the answer was lost on a weak signal: the same photo,
+    # told by its bytes and time, is not saved twice.
+    if taken is not None:
+        at = sync_mod._dt(min(float(taken), time.time())).replace(tzinfo=None)
+        near = timedelta(seconds=PARK_PHOTO_LATE_SEC + 10)
+        for had in session.scalars(select(ParkPhoto).where(
+                ParkPhoto.vehicle_id == vehicle.id, ParkPhoto.size == len(data),
+                ParkPhoto.ts >= at - near, ParkPhoto.ts <= at + near)):
+            if had.data == data:
+                return {"saved": _park_photo_meta(had), "removed": 0}
     p = ParkPhoto(vehicle_id=vehicle.id, ts=when.replace(tzinfo=None),
                   drive_id=drive_id, coords=coords, coords_from=src, place=place[:160],
                   odo_km=odo_km, soc=soc, note=note.strip()[:120], mime=mime,

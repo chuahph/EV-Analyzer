@@ -423,7 +423,8 @@ def _box(tmp_path, when="never"):
         "systemctl": f'echo "systemctl-$1" >> {log}',
         "sleep": ":", "fuser": "exit 1",
         # The app's status: driving from the start, or once the build is done.
-        "curl": f"""case "$*" in *setup/status*)
+        "curl": f"""case "$*" in *"-K -"*) cat >/dev/null;; esac
+          case "$*" in *setup/status*)
           case {when} in never) d=false;; before) d=true;; down) exit 7;;
             during) grep -q build {log} 2>/dev/null && d=true || d=false;; esac
           echo "{{\\"driving\\":$d}}";; esac""",
@@ -494,6 +495,7 @@ def test_new_telemetry_reaches_the_car_from_one_tap(tmp_path):
     run, ask = _box(tmp_path), tmp_path / "data" / "update.request"
     lib, src = (tmp_path / d / "02-configure-vehicle.sh" for d in ("lib", "src/scripts/telemetry"))
     (tmp_path / "bin/curl").write_text("""#!/bin/bash
+case "$*" in *"-K -"*) cat >/dev/null;; esac   # as the real one reads its settings
 case "$*" in *setup/status*) echo '{"driving":false,"linked":true,"paired":true}';; esac
 """)
     sent = tmp_path / "sent"
@@ -517,6 +519,7 @@ case "$*" in *setup/status*) echo '{"driving":false,"linked":true,"paired":true}
 def test_the_extra_readings_switch_reaches_the_list_for_the_car(tmp_path):
     run = _box(tmp_path)
     (tmp_path / "bin/curl").write_text("""#!/bin/bash
+case "$*" in *"-K -"*) cat >/dev/null;; esac   # as the real one reads its settings
 case "$*" in *setup/status*) echo '{"driving":false,"linked":true,"paired":true}';; esac
 """)
     (tmp_path / "lib/02-configure-vehicle.sh").write_text(f"echo $TELEMETRY_EXTRAS >> {tmp_path}/sent\n")
