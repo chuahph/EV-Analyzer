@@ -347,5 +347,5 @@ def test_every_guide_file_the_setup_guide_links_to_is_there():
     import re
     html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
     names = set(re.findall(r"/static/docs/([\w.-]+)", html))
-    assert {"quick-setup.html", "how-it-works.html", "app-tour.mp4"} <= names
+    assert {"quick-setup.html", "how-it-works.html", "app-tour.mp4", "user-guide.pdf"} <= names
     assert [n for n in names if not (ROOT / "app/static/docs" / n).is_file()] == []
