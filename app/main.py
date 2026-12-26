@@ -345,6 +345,15 @@ def _startup() -> None:
         from . import roads
 
         roads.ensure_loaded()
+    # Settings typed in the app, over the server's own.
+    try:
+        from . import app_settings
+        from .database import SessionLocal
+
+        with SessionLocal() as s:
+            app_settings.apply(s)
+    except Exception:  # noqa: BLE001 — the server's settings, never a failed start
+        pass
     # The owner's city stretches, which apply on top of whichever network
     # loads. One small read at start, and again whenever they are edited.
     try:

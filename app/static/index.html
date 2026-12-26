@@ -389,6 +389,11 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
         that says <strong>502</strong> for a few minutes is an update or a restart under way.
       </p>
       <p class="guide-tip">
+        🔔 <strong>Alerts on Telegram:</strong> tap <strong>⚙️ Settings</strong> at the bottom of the
+        dashboard. It takes about 3 minutes, and ends with a test message. The low battery and Sentry
+        limits are there too.
+      </p>
+      <p class="guide-tip">
         🔧 <strong>Only if the app will not open at all:</strong> in Google Cloud open <strong>Compute Engine → VM
         instances → SSH</strong> on your server and type <code>sudo ev status</code> (is all well?) or
         <code>sudo ev logs</code> (what went wrong).
@@ -841,6 +846,7 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
       <button id="btn-notify-test" class="btn hidden" title="Send a test notification to this device">✉️ Send test</button>
       <button id="btn-places" class="btn hidden">📍 Places</button>
       <button type="button" class="btn hidden" data-map-key>🗺️ Google map</button>
+      <button type="button" class="btn hidden" id="btn-settings">⚙️ Settings</button>
       <button id="btn-service" class="btn hidden">🔧 Service &amp; Tyres</button>
       <button id="btn-add-charge" class="btn hidden">🔌 Add Historical Charge</button>
       <button id="btn-rates" class="btn hidden">💰 Rates</button>
@@ -862,6 +868,40 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
         <button id="places-use-location" class="btn" title="Use this device's current GPS location">📡 Use my location</button>
         <span id="places-status" class="status"></span>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal: settings kept in the app -->
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <button class="modal-close" data-close aria-label="Close">×</button>
+      <h2 id="settings-title">⚙️ Settings</h2>
+      <p id="set-say" class="modal-sub" role="status"></p>
+
+      <h3 class="set-h">Alerts on Telegram</h3>
+      <p id="tg-state" class="modal-sub"></p>
+      <ol class="set-steps">
+        <li>In Telegram, open <strong>@BotFather</strong>, send <code>/newbot</code>, and give it a name. It
+          answers with a token. Copy it.
+          <label class="field">Bot token
+            <input type="text" id="tg-token" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="123456789:AA…"></label></li>
+        <li>Open your new bot, tap <strong>Start</strong> and send it any word.</li>
+        <li><button type="button" class="btn" id="tg-find">Find my chat</button>
+          <div id="tg-chats" class="set-chats"></div></li>
+      </ol>
+      <div class="modal-actions">
+        <button type="button" class="btn hidden" id="tg-off">Turn off</button>
+        <button type="button" class="btn hidden" id="tg-test">Send test</button>
+      </div>
+
+      <h3 class="set-h">When to alert</h3>
+      <form id="levels-form">
+        <label class="field">Battery drops to this % (0 = off)
+          <input type="number" id="set-soc" inputmode="numeric" min="0" max="90" step="1"></label>
+        <label class="field">Sentry has used this % since parking (0 = off)
+          <input type="number" id="set-sentry" inputmode="numeric" min="0" max="50" step="1"></label>
+        <div class="modal-actions"><button type="submit" class="btn btn-accent">Save</button></div>
+      </form>
     </div>
   </div>
 

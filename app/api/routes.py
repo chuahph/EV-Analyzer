@@ -8220,6 +8220,44 @@ def push_test(session: Session = Depends(get_session)):
     return {"sent": sent, "channels_configured": channels}
 
 
+def _settings_shown() -> dict:
+    s = get_settings()
+    token = s.telegram_bot_token.strip()
+    return {"telegram": {"token_ends": token[-4:], "chat_id": s.telegram_chat_id.strip(),
+                         "on": bool(token and s.telegram_chat_id.strip())},
+            "low_soc_notify_pct": s.low_soc_notify_pct,
+            "sentry_drain_notify_pct": s.sentry_drain_notify_pct,
+            "push": notifications.enabled()}
+
+
+@router.get("/settings")
+def settings_shown() -> dict:
+    """What the Settings form shows. Of the Telegram token, only its end."""
+    return _settings_shown()
+
+
+@router.post("/settings")
+def settings_save(payload: dict = Body(...), session: Session = Depends(get_session)) -> dict:
+    """Keep settings typed in the app (app/app_settings.py), used at once."""
+    from .. import app_settings
+
+    try:
+        app_settings.save(session, payload)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return _settings_shown()
+
+
+@router.post("/settings/telegram-test")
+def settings_telegram_test() -> dict:
+    """Send one message to Telegram alone, and say whether Telegram took it."""
+    if not _settings_shown()["telegram"]["on"]:
+        raise HTTPException(400, "Telegram is not set up yet.")
+    if not notifications.send_telegram("EV Analyzer", "Test message: your alerts reach Telegram. 🎉"):
+        raise HTTPException(502, "Telegram did not take the message. Open your bot in Telegram, tap Start, and try again.")
+    return {"sent": True}
+
+
 @router.get("/telegram/chat-id")
 def telegram_chat_id():
     """Look up the Telegram chat ID for the configured bot.
@@ -8238,19 +8276,20 @@ def telegram_chat_id():
     token = get_settings().telegram_bot_token.strip()
     if not token:
         raise HTTPException(
-            404, "TELEGRAM_BOT_TOKEN is not set. Add it first, then reload this.")
+            404, "There is no bot token yet. Add it first, then try again.")
     try:
         resp = httpx.get(
             f"https://api.telegram.org/bot{token}/getUpdates", timeout=15.0)
         payload = resp.json()
     except Exception as exc:  # noqa: BLE001 — surface the cause, don't 500
-        raise HTTPException(502, f"Could not reach Telegram: {exc}")
+        # The kind only: the full text carries the address, token included.
+        raise HTTPException(502, f"Could not reach Telegram ({type(exc).__name__}). Try again in a minute.")
 
     if not payload.get("ok"):
         # 404 here means Telegram rejected the token, not that the URL was
         # mistyped — this one is built in code. Say which it is.
         raise HTTPException(502, (
-            "Telegram rejected the token (%s: %s). Check TELEGRAM_BOT_TOKEN "
+            "Telegram rejected the token (%s: %s). Check that it "
             "was pasted whole — send /token to @BotFather to see it again."
             % (payload.get("error_code"), payload.get("description"))))
 
@@ -8286,14 +8325,13 @@ def telegram_chat_id():
             "bot": bot,
             "chats": [],
             "hint": f"No messages yet for {bot or 'this bot'}. Open exactly "
-                    f"that bot in Telegram — check the username matches — tap "
-                    f"Start, send it any text, then reload this page.",
+                    f"that bot in Telegram, tap Start, send it any text, "
+                    f"then try again.",
         }
     return {
         "bot": bot,
         "chats": chats,
-        "hint": "Set TELEGRAM_CHAT_ID to the chat_id above, then open "
-                "/api/push/test to confirm a message arrives.",
+        "hint": "Choose your chat in Settings, then send a test message.",
     }
 
 

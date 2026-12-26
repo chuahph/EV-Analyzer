@@ -1173,9 +1173,17 @@ footer { padding: 18px 28px; color: var(--muted); font-size: 12px; border-top: 1
 .tab.active { color: var(--text); border-bottom-color: var(--accent); }
 .tab-panel.hidden { display: none; }
 
+.set-h { margin: 18px 0 6px; font-size: 15px; }
+.set-steps { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.set-steps li { margin-bottom: 14px; }
+.set-steps .field { margin: 8px 0 0; }
+.set-chats { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.set-chats .btn { min-height: 44px; }
+#set-say:empty, #tg-state:empty { display: none; }
+#set-say { color: var(--text); }
 .field { display: block; margin-bottom: 14px; font-size: 13px; color: var(--muted); }
 .field .opt { color: var(--border); }
-.field textarea, .field input[type="text"], .field select {
+.field textarea, .field input[type="text"], #levels-form input, .field select {
   display: block; width: 100%; margin-top: 6px;
   background: var(--panel-2); color: var(--text);
   border: 1px solid var(--border); border-radius: 8px; padding: 11px;

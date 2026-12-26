@@ -15546,3 +15546,62 @@ def test_the_google_map_key_can_be_typed_in_the_app(monkeypatch):
         assert c.get("/api/map-key").json()["source"] == "server"
     finally:
         c.post("/api/map-key", json={"remove": True})
+
+
+def test_telegram_and_alert_levels_are_set_in_the_app(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import app_settings, notifications
+    from app.api import routes
+    from app.database import SessionLocal, init_db
+    from app.main import app
+    from app import state
+
+    init_db()
+    s = get_settings()
+    monkeypatch.setattr(s, "app_passcode", "")
+    for f, v in (("telegram_bot_token", "server-token"), ("telegram_chat_id", "111"),
+                 ("low_soc_notify_pct", 20.0), ("sentry_drain_notify_pct", 0.0)):
+        monkeypatch.setattr(s, f, v)
+    c, token = TestClient(app), "123456789:" + "A" * 31 + "wxyz"
+    post = lambda **k: c.post("/api/settings", json=k)
+    sent = []
+
+    class R:
+        status_code = 200
+        def json(self): return {"ok": True, "result": []}
+
+    monkeypatch.setattr(notifications.httpx, "post", lambda url, **k: sent.append((url, k["json"])) or R())
+    try:
+        with SessionLocal() as db:
+            app_settings.apply(db)
+        assert (s.telegram_bot_token, s.low_soc_notify_pct) == ("server-token", 20.0)   # untouched
+        for bad in ({"telegram_bot_token": "abc"}, {"telegram_chat_id": "x"}, {"low_soc_notify_pct": 95},
+                    {"sentry_drain_notify_pct": "nan"}, {"app_passcode": "hacked"}):
+            assert post(**bad).status_code == 400, bad
+        assert s.app_passcode == "" and s.telegram_bot_token == "server-token"
+        r = post(telegram_bot_token=f" {token} ").json()
+        assert r["telegram"]["token_ends"] == "wxyz" and token not in str(r)
+        post(telegram_chat_id="987654", low_soc_notify_pct="15")
+        assert c.post("/api/settings/telegram-test").json() == {"sent": True}
+        assert token in sent[-1][0] and sent[-1][1]["chat_id"] == "987654"
+        # A restart: the server's values are read again, then the typed ones.
+        s.telegram_bot_token, s.telegram_chat_id, s.low_soc_notify_pct = "server-token", "111", 20.0
+        with SessionLocal() as db:
+            app_settings.apply(db)
+        assert (s.telegram_bot_token, s.telegram_chat_id, s.low_soc_notify_pct) == (token, "987654", 15.0)
+        # Off means off, also when the server has a token of its own.
+        assert post(telegram_bot_token="", telegram_chat_id="").json()["telegram"]["on"] is False
+        assert c.post("/api/settings/telegram-test").status_code == 400
+        assert notifications.send_telegram("a", "b") is False
+
+        # An error from Telegram's side never shows the token.
+        post(telegram_bot_token=token)
+        def boom(url, **k): raise routes.httpx.ConnectError(f"no route to {url}")
+        monkeypatch.setattr(routes.httpx, "get", boom)
+        r = c.get("/api/telegram/chat-id")
+        assert r.status_code == 502 and token not in r.text
+    finally:
+        with SessionLocal() as db:
+            state.put(db, state.APP_SETTINGS_KEY, "")
+            db.commit()

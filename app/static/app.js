@@ -9365,6 +9365,72 @@ if (!STATIC_MODE) {
   });
 }
 
+// Settings kept in the app (app/app_settings.py): Telegram and alert levels.
+const setEl = (id) => document.getElementById(id);
+function setSay(t) { setEl("set-say").textContent = t; if (t) setEl("set-say").scrollIntoView({ block: "nearest" }); }
+async function setCall(path, body) {
+  let r;
+  try { r = await fetch("/api" + path, { method: body ? "POST" : "GET", cache: "no-store", ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) }); }
+  catch (_) { throw new Error("No answer from the server. Check your signal and try again."); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Not saved. Try again.");
+  return d;
+}
+function setShow(d) {
+  const t = d.telegram;
+  setEl("tg-state").textContent = t.on ? `On. Every alert goes to your chat ${t.chat_id}.` : t.token_ends ? "Almost there: find your chat (steps 2 and 3)." : "Off. Three steps, about 3 minutes.";
+  setEl("tg-token").value = "";
+  setEl("tg-token").placeholder = t.token_ends ? `Saved, ends in ${t.token_ends}` : "123456789:AA…";
+  setEl("tg-test").classList.toggle("hidden", !t.on);
+  setEl("tg-off").classList.toggle("hidden", !t.token_ends);
+  setEl("set-soc").value = d.low_soc_notify_pct;
+  setEl("set-sentry").value = d.sentry_drain_notify_pct;
+}
+// One thing at a time, the button off meanwhile, and what went wrong in words.
+async function setDo(btn, busy, fn) {
+  btn.disabled = true; setSay(busy);
+  try { setSay((await fn()) || ""); } catch (e) { setSay(e.message); }
+  btn.disabled = false;
+}
+async function tgTest() { await setCall("/settings/telegram-test", {}); return "Sent. Look in Telegram for the test message."; }
+if (!STATIC_MODE) {
+  setEl("btn-settings").classList.remove("hidden");
+  setEl("btn-settings").addEventListener("click", async () => {
+    setEl("tg-chats").replaceChildren(); setSay(""); openModal("settings-modal");
+    try { setShow(await setCall("/settings")); } catch (e) { setSay(e.message); }
+  });
+  setEl("tg-find").addEventListener("click", (e) => setDo(e.currentTarget, "Asking Telegram…", async () => {
+    const box = setEl("tg-chats"), token = setEl("tg-token").value.trim();
+    box.replaceChildren();
+    if (token) setShow(await setCall("/settings", { telegram_bot_token: token }));
+    const d = await setCall("/telegram/chat-id");
+    if (!d.chats.length) return d.hint;
+    for (const c of d.chats) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn"; b.textContent = `Use: ${c.name || "chat"} (${c.type === "private" ? "you" : c.type})`;
+      b.addEventListener("click", () => setDo(b, "Saving…", async () => {
+        setShow(await setCall("/settings", { telegram_chat_id: String(c.chat_id) }));
+        box.replaceChildren();
+        return tgTest();
+      }));
+      box.appendChild(b);
+    }
+    return "Tap your chat.";
+  }));
+  setEl("tg-test").addEventListener("click", (e) => setDo(e.currentTarget, "Sending…", tgTest));
+  setEl("tg-off").addEventListener("click", (e) => {
+    if (!confirm("Stop sending alerts to Telegram?")) return;
+    setDo(e.currentTarget, "Saving…", async () => { setShow(await setCall("/settings", { telegram_bot_token: "", telegram_chat_id: "" })); return "Telegram alerts are off."; });
+  });
+  setEl("levels-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    setDo(e.submitter || e.target.querySelector("[type=submit]"), "Saving…", async () => {
+      setShow(await setCall("/settings", { low_soc_notify_pct: setEl("set-soc").value, sentry_drain_notify_pct: setEl("set-sentry").value }));
+      return "Saved.";
+    });
+  });
+}
+
 // Generic close handlers (× button and backdrop click).
 document.querySelectorAll(".modal").forEach((m) => {
   m.addEventListener("click", (e) => {

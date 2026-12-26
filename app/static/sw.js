@@ -6,7 +6,7 @@
  *   - navigations & data  -> network-first, fall back to cache when offline
  *   - other assets        -> cache-first, fall back to network
  */
-const CACHE = "ev-analyzer-v607"; // bump to invalidate cached assets on update
+const CACHE = "ev-analyzer-v608"; // bump to invalidate cached assets on update
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -105,7 +105,8 @@ self.addEventListener("fetch", (event) => {
   // cleared when a photo was deleted.
   if (url.pathname.startsWith("/api/park-photo")) return;
   // How an update or a restart is going: an old answer would be a wrong one.
-  if (url.pathname.startsWith("/api/server") || url.pathname.startsWith("/api/map-key")) return;
+  if (url.pathname.startsWith("/api/server") || url.pathname.startsWith("/api/map-key")
+    || url.pathname.startsWith("/api/settings") || url.pathname.startsWith("/api/telegram")) return;
 
   if (request.mode === "navigate" || isData(url) || isAppAsset(url)) {
     event.respondWith(networkFirst(request));

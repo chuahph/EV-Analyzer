@@ -562,8 +562,12 @@ Malaysia time), and not while the car is being driven.
 
 ## Optional settings
 
-`sudo ev set NAME=value` changes the common ones (prices, currency, rated Wh/km,
-Google keys, Telegram) and restarts the app. For any other setting named below,
+Telegram and the low battery and Sentry limits are under **⚙️ Settings** at the
+bottom of the dashboard, and the Google map key under **🗺️ Google map**: kept in
+the database, used at once, before the server's own.
+
+The rest are set on the server. `sudo ev set NAME=value` changes the common ones
+(prices, currency, rated Wh/km, the Google geocoding key) and restarts the app. For any other setting named below,
 add the line on the server and start the app with it:
 
 ```bash
@@ -890,7 +894,7 @@ scripts/telemetry/
                     The app serves all three itself (/vm, /car and
                     /scripts/telemetry/bridge.py), from the code it runs, so
                     a relay is only ever built from your own fork.
-tests/              pytest suite (799 tests)
+tests/              pytest suite (800 tests)
 ```
 
 ## Tests
