@@ -15,6 +15,7 @@ class VehicleOut(BaseModel):
     rated_range_km: float
     battery_capacity_kwh: float
     photo: str | None = None      # address of the owner's own photo of it
+    photo_crop: str = ""          # the part of it shown, "x,y,zoom"
 
     class Config:
         from_attributes = True

@@ -5731,8 +5731,11 @@ def _car_by_vin(session: Session, vin: str) -> Vehicle:
     return v
 
 
+CAR_CROP = Query("", pattern=r"^([01](\.\d{1,5})?,[01](\.\d{1,5})?,\d{1,2}(\.\d{1,4})?)?$")
+
+
 @router.post("/car-photo")
-def car_photo_set(file: UploadFile = File(...), vin: str = Query("", max_length=32),
+def car_photo_set(file: UploadFile = File(...), vin: str = Query("", max_length=32), crop: str = CAR_CROP,
                   session: Session = Depends(get_session)):
     """The owner's own photo of a car, for its card on the first page."""
     data, mime = _read_photo(file)
@@ -5740,12 +5743,24 @@ def car_photo_set(file: UploadFile = File(...), vin: str = Query("", max_length=
     at = int(time.time())
     p = session.get(CarPhoto, car.id)
     if p is None:
-        session.add(CarPhoto(vehicle_id=car.id, at=at, mime=mime, data=data))
+        session.add(CarPhoto(vehicle_id=car.id, at=at, mime=mime, crop=crop, data=data))
     else:
         at = max(at, p.at + 1)
-        p.at, p.mime, p.data = at, mime, data
+        p.at, p.mime, p.crop, p.data = at, mime, crop, data
     session.commit()
     return {"photo": _car_photo_url(car.id, at)}
+
+
+@router.post("/car-photo/crop")
+def car_photo_crop(vin: str = Query("", max_length=32), crop: str = CAR_CROP,
+                   session: Session = Depends(get_session)):
+    """Show another part of the photo already kept."""
+    p = session.get(CarPhoto, _car_by_vin(session, vin).id)
+    if p is None:
+        raise HTTPException(404, "No photo of this car yet.")
+    p.crop = crop
+    session.commit()
+    return {"photo": _car_photo_url(p.vehicle_id, p.at)}
 
 
 @router.delete("/car-photo")
@@ -6745,11 +6760,13 @@ def refresh_link(session: Session = Depends(get_session)):
 
 @router.get("/vehicles", response_model=list[VehicleOut])
 def list_vehicles(session: Session = Depends(get_session)):
-    photos = dict(session.execute(select(CarPhoto.vehicle_id, CarPhoto.at)).tuples().all())
+    photos = {i: (at, crop) for i, at, crop in session.execute(
+        select(CarPhoto.vehicle_id, CarPhoto.at, CarPhoto.crop)).all()}
     out = []
     for v in session.scalars(select(Vehicle).order_by(Vehicle.id)).all():
         o = VehicleOut.model_validate(v)
-        o.photo = _car_photo_url(v.id, photos[v.id]) if v.id in photos else None
+        if v.id in photos:
+            o.photo, o.photo_crop = _car_photo_url(v.id, photos[v.id][0]), photos[v.id][1] or ""
         out.append(o)
     return out
 

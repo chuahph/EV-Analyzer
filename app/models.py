@@ -706,6 +706,9 @@ class CarPhoto(Base):
     vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), primary_key=True)
     at: Mapped[int] = mapped_column(Integer)       # epoch, in its address: a new photo is fetched
     mime: Mapped[str] = mapped_column(String(24), default="image/jpeg")
+    # The part shown, "x,y,zoom": its centre as shares of the photo, and 1 or
+    # more. The whole photo is kept, so it can be framed again.
+    crop: Mapped[str] = mapped_column(String(40), default="")
     data: Mapped[bytes] = mapped_column(LargeBinary)
 
 

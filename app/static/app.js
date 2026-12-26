@@ -1660,7 +1660,7 @@ function carBodyType(model) {
 // The car from the side, in its paint, to a Model 3's and a Model Y's own
 // measures (length, height, wheels apart): the saloon for a 3 or S, the taller
 // hatch for a Y or X. Drawn here, as Tesla gives no picture; the owner's own
-// photo takes its place (carPhotoPick).
+// photo takes its place (carPicOpen).
 function carIconSvg(color, bodyType) {
   const suv = bodyType === "suv";
   // 1 m = 23.7 units; the ground is y 43, the nose on the right.
@@ -1695,15 +1695,54 @@ function carIconSvg(color, bodyType) {
   </svg>`;
 }
 
-// A photo of the car chosen from the phone, shrunk and kept on the server.
+// The owner's photo of the car: chosen from the phone, moved and zoomed to the
+// part to show, and kept on the server whole with that part ("x,y,zoom": its
+// centre as shares of the photo), so it can be framed again later.
+const carCropRead = (t) => { const [x, y, z] = String(t || "").split(",").map(Number); return x >= 0 && y >= 0 && z >= 1 ? { x, y, z } : { x: 0.5, y: 0.5, z: 1 }; };
+// Lays the photo in its box, never leaving a gap at an edge. In shares of the
+// box, so a card that changes size keeps the same part.
+function carPhotoLay(img, box, c) {
+  const bw = box.clientWidth, bh = box.clientHeight, iw = img.naturalWidth, ih = img.naturalHeight;
+  if (!bw || !bh || !iw || !ih) return;
+  const s = Math.max(bw / iw, bh / ih) * c.z, w = iw * s, h = ih * s;
+  c.x = Math.min(1 - bw / 2 / w, Math.max(bw / 2 / w, c.x));
+  c.y = Math.min(1 - bh / 2 / h, Math.max(bh / 2 / h, c.y));
+  Object.assign(img.style, { width: 100 * w / bw + "%", height: 100 * h / bh + "%", left: 100 * (0.5 - c.x * w / bw) + "%", top: 100 * (0.5 - c.y * h / bh) + "%" });
+  return { w, h };
+}
 async function carPhotoSmall(file) {
   const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
-  const k = Math.min(1, 900 / Math.max(bmp.width, bmp.height)), c = document.createElement("canvas");
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement("canvas");
   c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
   return new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error("no picture"))), "image/jpeg", 0.82));
 }
-function carPhotoPick(vin, say) {
+const carPic = { vin: "", blob: null, url: null, crop: carCropRead(), set: false };
+const CAR_ZOOM_MAX = 6;
+function carPicSay(t) { document.getElementById("carpic-say").textContent = t; }
+function carPicDraw() {
+  const img = document.getElementById("carpic-img"), on = !!img.naturalWidth && !img.hidden;
+  if (on) carPhotoLay(img, document.getElementById("carpic-stage"), carPic.crop);
+  const z = document.getElementById("carpic-zoom");
+  z.disabled = !on; z.value = Math.round(carPic.crop.z * 100);
+  document.getElementById("carpic-save").disabled = !on;
+  document.getElementById("carpic-pick").textContent = on ? "Another photo" : "Choose photo";
+  document.getElementById("carpic-del").classList.toggle("hidden", !carPic.set);
+}
+function carPicShow(src, crop) {
+  const img = document.getElementById("carpic-img");
+  carPic.crop = crop;
+  img.onload = () => { img.hidden = false; carPicDraw(); };
+  img.onerror = () => { img.hidden = true; carPicDraw(); };
+  if (src) img.src = src; else { img.hidden = true; img.removeAttribute("src"); carPicDraw(); }
+}
+function carPicOpen(car) {
+  Object.assign(carPic, { vin: car.vin || "", blob: null, set: !!car.photo });
+  carPicSay("");
+  openModal("carpic-modal");
+  carPicShow(car.photo, carCropRead(car.photo_crop));
+}
+function carPicChoose() {
   const inp = document.createElement("input");
   inp.type = "file"; inp.accept = "image/*"; inp.hidden = true;
   document.body.append(inp);
@@ -1712,19 +1751,62 @@ function carPhotoPick(vin, say) {
     const f = inp.files && inp.files[0];
     inp.remove();
     if (!f) return;
-    say("Saving the photo…");
-    let blob;
-    try { blob = await carPhotoSmall(f); } catch (_) { say("This photo cannot be read. Try another one."); return; }
-    const fd = new FormData();
-    fd.append("file", blob, "car.jpg");
-    try {
-      const r = await fetch("/api/car-photo?vin=" + encodeURIComponent(vin || ""), { method: "POST", body: fd });
-      if (!r.ok) throw new Error();
-      say("Photo saved. It is on the first page.");
-      renderHome();
-    } catch (_) { say("The photo was not saved. Check your signal and try again."); }
+    carPicSay("Opening the photo…");
+    try { carPic.blob = await carPhotoSmall(f); } catch (_) { carPicSay("This photo cannot be read. Try another one."); return; }
+    if (carPic.url) URL.revokeObjectURL(carPic.url);
+    carPic.url = URL.createObjectURL(carPic.blob);
+    carPicSay("");
+    carPicShow(carPic.url, carCropRead());
   });
   inp.click();
+}
+async function carPicSend(method, path, body) {
+  const btns = [...document.querySelectorAll("#carpic-modal .btn")], was = btns.map((b) => b.disabled);
+  btns.forEach((b) => { b.disabled = true; });
+  try {
+    const r = await fetch(`/api/car-photo${path}`, { method, body });
+    if (!r.ok) throw new Error();
+    closeModal("carpic-modal");
+    renderHome();
+  } catch (_) { carPicSay("Not saved. Check your signal and try again."); }
+  btns.forEach((b, i) => { b.disabled = was[i]; });
+}
+function carPicSave() {
+  const c = carPic.crop, q = `?vin=${encodeURIComponent(carPic.vin)}&crop=${c.x.toFixed(4)},${c.y.toFixed(4)},${c.z.toFixed(3)}`;
+  carPicSay("Saving…");
+  if (!carPic.blob) return carPicSend("POST", "/crop" + q);
+  const fd = new FormData();
+  fd.append("file", carPic.blob, "car.jpg");
+  return carPicSend("POST", q, fd);
+}
+{
+  // One finger moves the photo, two pinch it, about the point between them; a
+  // mouse wheel, the slider and the arrow keys do the same.
+  const stage = document.getElementById("carpic-stage"), img = document.getElementById("carpic-img"), at = new Map();
+  const move = (dx, dy) => { const r = carPhotoLay(img, stage, carPic.crop); if (r) { carPic.crop.x -= dx / r.w; carPic.crop.y -= dy / r.h; carPicDraw(); } };
+  const zoom = (k, px, py) => {
+    const b = stage.getBoundingClientRect(), c = carPic.crop, z = Math.min(CAR_ZOOM_MAX, Math.max(1, c.z * k)), f = z / c.z;
+    const dx = px == null ? 0 : px - b.left - b.width / 2, dy = py == null ? 0 : py - b.top - b.height / 2;
+    c.z = z; carPicDraw(); move(dx * (1 - f), dy * (1 - f));
+  };
+  const mid = () => { const p = [...at.values()]; return p.length < 2 ? { x: p[0].x, y: p[0].y, d: 0 } : { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) }; };
+  stage.addEventListener("pointerdown", (e) => { if (img.hidden || at.size >= 2) return; at.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { stage.setPointerCapture(e.pointerId); } catch (_) { /* gone already */ } });
+  stage.addEventListener("pointermove", (e) => {
+    if (!at.has(e.pointerId)) return;
+    const a = mid(); at.set(e.pointerId, { x: e.clientX, y: e.clientY }); const b = mid();
+    move(b.x - a.x, b.y - a.y);
+    if (a.d > 0 && b.d > 0) zoom(b.d / a.d, b.x, b.y);
+  });
+  for (const t of ["pointerup", "pointercancel"]) stage.addEventListener(t, (e) => at.delete(e.pointerId));
+  stage.addEventListener("wheel", (e) => { e.preventDefault(); if (!img.hidden) zoom(Math.exp(-e.deltaY / 400), e.clientX, e.clientY); }, { passive: false });
+  stage.addEventListener("keydown", (e) => { const d = { ArrowLeft: [12, 0], ArrowRight: [-12, 0], ArrowUp: [0, 12], ArrowDown: [0, -12] }[e.key]; if (d && !img.hidden) { e.preventDefault(); move(...d); } });
+  document.getElementById("carpic-zoom").addEventListener("input", (e) => zoom(e.target.value / 100 / carPic.crop.z));
+  document.getElementById("carpic-pick").addEventListener("click", carPicChoose);
+  document.getElementById("carpic-save").addEventListener("click", carPicSave);
+  document.getElementById("carpic-del").addEventListener("click", () => {
+    if (confirm("Remove your photo? The drawing comes back.")) carPicSend("DELETE", "?vin=" + encodeURIComponent(carPic.vin));
+  });
+  window.addEventListener("resize", () => { if (!document.getElementById("carpic-modal").classList.contains("hidden")) carPicDraw(); });
 }
 
 function carCard(car) {
@@ -1737,6 +1819,7 @@ function carCard(car) {
     const pic = document.createElement("img");
     pic.alt = "";
     pic.onerror = drawn;
+    pic.onload = () => carPhotoLay(pic, ico, carCropRead(car.photo_crop));
     pic.src = car.photo;
     ico.append(pic);
   } else drawn();
@@ -1766,15 +1849,15 @@ function carCard(car) {
   }
   btn.append(ico, main, go);
   btn.addEventListener("click", () => openCar(car.vin));
-  if (!realVin || car.photo) return btn;
-  // No photo yet: a small camera on the picture. Later it is changed in Settings.
+  if (!realVin) return btn;
+  // On the picture: a camera to add a photo, a pencil to change or frame it again.
   const wrap = document.createElement("div"), add = document.createElement("button");
   wrap.className = "car-card-wrap";
   add.type = "button";
   add.className = "car-card-add";
-  add.textContent = "📷";
-  add.setAttribute("aria-label", `Add a photo of ${car.name || "your car"}`);
-  add.addEventListener("click", () => carPhotoPick(car.vin, (t) => { sub.textContent = t; }));
+  add.innerHTML = `<span>${car.photo ? "✏️" : "📷"}</span>`;
+  add.setAttribute("aria-label", `${car.photo ? "Change the" : "Add a"} photo of ${car.name || "your car"}`);
+  add.addEventListener("click", () => { carPicOpen(car); if (!car.photo) carPicChoose(); });
   wrap.append(btn, add);
   return wrap;
 }
@@ -9510,13 +9593,13 @@ if (!STATIC_MODE) {
     setEl("tg-chats").replaceChildren(); setSay(""); openModal("settings-modal");
     try { setShow(await setCall("/settings")); } catch (e) { setSay(e.message); }
   });
-  setEl("carpic-pick").addEventListener("click", () => carPhotoPick("", setSay));
-  setEl("carpic-del").addEventListener("click", (e) => setDo(e.currentTarget, "Removing…", async () => {
-    const r = await fetch("/api/car-photo", { method: "DELETE" });
-    if (!r.ok) throw new Error("Not removed. Try again.");
-    renderHome();
-    return "Photo removed. The drawing is back on the first page.";
-  }));
+  setEl("set-carpic").addEventListener("click", async () => {
+    try {
+      const cars = await setCall("/vehicles"), vin = wantVin || (lastData && lastData.vehicle && lastData.vehicle.vin);
+      closeModal("settings-modal");
+      carPicOpen(cars.find((c) => c.vin === vin) || { vin: "" });
+    } catch (e) { setSay(e.message); }
+  });
   setEl("tg-find").addEventListener("click", (e) => setDo(e.currentTarget, "Asking Telegram…", async () => {
     const box = setEl("tg-chats"), token = setEl("tg-token").value.trim();
     box.replaceChildren();

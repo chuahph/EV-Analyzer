@@ -391,7 +391,7 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
       </p>
       <p class="guide-tip">
         🚘 <strong>Your own car on the first page:</strong> tap the small 📷 on its picture and choose a photo.
-        Change or remove it later in <strong>⚙️ Settings</strong>.
+        Drag and zoom it to fit, then Save. Tap the ✏️ to change it later.
       </p>
       <p class="guide-tip">
         🔔 <strong>Alerts on Telegram:</strong> tap <strong>⚙️ Settings</strong> at the bottom of the
@@ -899,10 +899,9 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
       <p id="set-say" class="modal-sub" role="status"></p>
 
       <h3 class="set-h">Photo of your car</h3>
-      <p class="modal-sub">Shown on the first page. Taken from the side, sideways, it fits best.</p>
+      <p class="modal-sub">Shown on the first page.</p>
       <div class="modal-actions">
-        <button type="button" class="btn" id="carpic-del">Remove</button>
-        <button type="button" class="btn" id="carpic-pick">Choose photo</button>
+        <button type="button" class="btn" id="set-carpic">Choose or change</button>
       </div>
 
       <h3 class="set-h">Alerts on Telegram</h3>
@@ -938,6 +937,24 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
         <p class="modal-sub"><strong>Extra car data</strong> fills the Car Health card: tyre warnings, charging finish time,
           cell balance, software, braking energy and battery heat. Trips and Live do not need it.</p>
         <div class="modal-actions"><button type="button" class="btn" id="extras-btn"></button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: the photo of the car, moved and zoomed to the part to show -->
+  <div id="carpic-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="carpic-title">
+    <div class="modal-card">
+      <button class="modal-close" data-close aria-label="Close">×</button>
+      <h2 id="carpic-title">🚘 Photo of your car</h2>
+      <p class="modal-sub">Drag to move it, pinch or slide to zoom. The frame is what the first page shows.</p>
+      <div id="carpic-stage" class="carpic-stage" tabindex="0" aria-label="Photo in its frame. Arrow keys move it.">
+        <img id="carpic-img" alt="" draggable="false" hidden></div>
+      <label class="field">Zoom <input type="range" id="carpic-zoom" min="100" max="600" step="1" value="100"></label>
+      <p id="carpic-say" class="modal-sub" role="status"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn hidden" id="carpic-del">Remove</button>
+        <button type="button" class="btn" id="carpic-pick">Choose photo</button>
+        <button type="button" class="btn btn-accent" id="carpic-save">Save</button>
       </div>
     </div>
   </div>

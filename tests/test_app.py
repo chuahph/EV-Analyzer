@@ -15643,7 +15643,14 @@ def test_the_owners_photo_of_the_car(seeded):
         first = put(jpg).json()["photo"]
         assert client.get("/api/vehicles").json()[0]["photo"] == first
         assert client.get(first).content == jpg
+        # Framed again without sending the photo again; a new photo starts afresh.
+        assert client.post("/api/car-photo/crop?crop=0.4000,0.6100,1.750").status_code == 200
+        car = client.get("/api/vehicles").json()[0]
+        assert (car["photo"], car["photo_crop"]) == (first, "0.4000,0.6100,1.750")
+        for bad in ("x", "2,0,1", "0.5,0.5", "0.5,0.5,<b>"):
+            assert client.post("/api/car-photo/crop", params={"crop": bad}).status_code == 422
         second = put(jpg + b"2").json()["photo"]
+        assert client.get("/api/vehicles").json()[0]["photo_crop"] == ""
         assert second != first and client.get(second).content == jpg + b"2"
         assert client.post("/api/car-photo?vin=NOSUCHCAR", files={"file": ("c.jpg", jpg, "image/jpeg")}).status_code == 404
         assert client.delete("/api/car-photo").status_code == 200

@@ -214,6 +214,7 @@ def init_db() -> None:
     # models.Setting.value) — and the failure mode was a 500 on every sync,
     # not a truncated string.
     _widen_to_text("settings", "value")
+    _ensure_column("car_photos", "crop", "VARCHAR(40)", "''")
     _ensure_column("drives", "idle_min", "FLOAT", "0.0")
     _ensure_column("drives", "idle_tracked", "BOOLEAN", "FALSE")
     _ensure_column("drives", "start_area", "VARCHAR(120)", "''")

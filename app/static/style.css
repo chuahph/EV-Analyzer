@@ -2420,7 +2420,15 @@ main > .card { max-width: 100%; }
   border: 1px solid rgba(34, 211, 238, .35); box-shadow: 0 0 14px -4px var(--hud); }
 .car-card-ico { width: 104px; height: 66px; overflow: hidden; }
 .car-card-ico svg { width: 94%; height: auto; }
-.car-card-ico img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.car-card-ico { position: relative; }
+.car-card-ico img { position: absolute; max-width: none; width: 100%; height: 100%; object-fit: cover; display: block; }
+.carpic-stage { position: relative; width: min(100%, 72vh); margin: 0 auto; aspect-ratio: 104 / 66; overflow: hidden; border-radius: 28px 8px 28px 8px;
+  background: #0a0e14; border: 1px solid rgba(34, 211, 238, .5); touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.carpic-stage img { position: absolute; max-width: none; pointer-events: none; -webkit-user-drag: none; }
+.carpic-stage img[hidden] { display: none; }
+#carpic-zoom { width: 100%; min-height: 32px; }
+#carpic-modal .modal-actions { flex-wrap: wrap; }
+.car-card-add span { background: rgba(8, 12, 18, .78); border-radius: 8px; padding: 2px 5px; font-size: 13px; line-height: 1.3; }
 .car-card-wrap { position: relative; }
 .car-card-add { position: absolute; z-index: 2; left: 78px; top: calc(50% - 13px); width: 44px; height: 44px; padding: 0; border: 0;
   background: none; cursor: pointer; font-size: 15px; display: flex; align-items: flex-end; justify-content: flex-end; }
@@ -2466,8 +2474,8 @@ main > .card { max-width: 100%; }
   .home-meta { margin-top: 10px; }
   .home-h2 { margin-bottom: 8px; }
   .car-card { padding: 10px 14px; }
-  .car-card-ico { width: 88px; height: 54px; }
-  .car-card-add { left: 59px; top: calc(50% - 19px); }
+  .car-card-ico { width: 88px; height: 56px; }
+  .car-card-add { left: 59px; top: calc(50% - 18px); }
   .home-actions { margin-top: 12px; gap: 8px; }
   .home-actions .btn { min-height: 40px; font-size: 13px; }
   .home-actions #btn-link { min-height: 44px; }
