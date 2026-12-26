@@ -132,7 +132,7 @@ CHARTS = [
     ("spot", "Parking photo", chart(
         "spot", "Auto Spot, the parking photo",
         "Only with the Live page open and the phone sideways in its mount.",
-        ask("Did the car itself say P?", "Photo after <b>3 seconds</b>"),
+        ask("Did the car itself say P?", "Camera opens after <b>3 seconds</b>. Photo once the view ahead is sharp, 2 to 8 seconds more"),
         ask("Is the car still heard, in D?", "No photo: a light or a queue"),
         step("The car has gone quiet: is this a car park, or a weak spot on the road?"),
         ask("Close to Home, a usual spot or your destination?", "Camera opens after 12 seconds if the car was rolling in, else 30"),

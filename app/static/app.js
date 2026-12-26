@@ -560,14 +560,18 @@ async function spotOpen(id) {
 // A web page cannot press the camera button, but with camera permission it
 // can take a frame from the camera's live picture.
 // 3 s in P (a P passed through on the way to R or D opens no camera), then
-// the photo as soon as the camera has focused and set its exposure (no
-// countdown since 6 Dec: a fixed 1 s could catch it still hunting), and
-// closed (OK) 2 s after it is saved.
+// the photo as soon as the view ahead is in focus (no countdown since 6 Dec: a
+// fixed 1 s could catch it still hunting), and closed (OK) 2 s after it is saved.
 const SPOT_AUTO_P_MS = 3000, SPOT_AUTO_OK_S = 2;
-// Focused: sharpness and brightness of a small picture both steady (within
-// SPOT_FOCUS_TOL) over two looks SPOT_FOCUS_STEP_MS apart, from
-// SPOT_FOCUS_MIN_MS after the picture starts; taken anyway at SPOT_FOCUS_MAX_MS.
-const SPOT_FOCUS_STEP_MS = 150, SPOT_FOCUS_MIN_MS = 400, SPOT_FOCUS_MAX_MS = 3000, SPOT_FOCUS_TOL = 0.04;
+// Focused means the view AHEAD is sharp, not only that the picture has stopped
+// changing (26 Dec: a phone low in its mount locked onto the dashboard at once,
+// steady after 0.7 s, with the car in front a blur). Looked at every
+// SPOT_FOCUS_STEP_MS; taken from SPOT_FOCUS_MIN_MS once sharp and steady, and
+// the sharpest picture seen by SPOT_FOCUS_MAX_MS otherwise.
+const SPOT_FOCUS_STEP_MS = 150, SPOT_FOCUS_MIN_MS = 1500, SPOT_FOCUS_MAX_MS = 4000, SPOT_FOCUS_TOL = 0.04;
+// spotAhead on that photo: 0.028 for the blurred view ahead, 0.139 for the
+// dashboard in focus. The limit is between the two.
+const SPOT_AHEAD = 0.4, SPOT_SHARP = 0.06;
 const spotAuto = { _armed: false, pSince: 0, run: null,
   // Driven since the last photo. Kept on the phone for 30 min, so the app
   // reopened or reloaded underground (no signal, no fresh reading to arm
@@ -1044,8 +1048,112 @@ const SPOT_STOP_MS = 3000, SPOT_STILL_MS = 20000, SPOT_STILL_GIVEUP_MS = 600000,
 // Looked at once more this long after a no-signal photo: a queue longer than
 // 20 s and then driven on shows another view, and that photo replaces it.
 const SPOT_RECHECK_MS = 60000;
-// Waits for the camera to settle, then takes the photo (spotAutoSnap).
-function spotFocusWatch(run, v, msg) {
+// How sharp the top of the picture is (the view through the windscreen; the
+// dashboard is below it), and how bright. Sharp: fine detail against coarse, so
+// neither the light nor what is in view matters much, only the blur. crop: the
+// middle part of the picture to look at (the wide camera), 1 for all of it.
+function spotAhead(g, src, w, h, crop) {
+  const k = crop || 1, W = 960, H = Math.max(8, Math.round(W * h * SPOT_AHEAD / w));
+  if (g.canvas.width !== W || g.canvas.height !== H) { g.canvas.width = W; g.canvas.height = H; }
+  g.drawImage(src, w * (1 - k) / 2, h * (1 - k) / 2, w * k, h * k * SPOT_AHEAD, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data, row = new Float32Array(W);
+  let lum = 0, fine = 0, coarse = 0, n = 0;
+  for (let y = 0; y < H; y += 2) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4, l = (px[i] + px[i + 1] * 2 + px[i + 2]) / 4;
+      row[x] = l; lum += l; n++;
+      if (x) { const d = l - row[x - 1]; fine += d * d; }
+      if (x > 7) { const d = l - row[x - 8]; coarse += d * d; }
+    }
+  }
+  // Nothing to focus on (a bare wall, the dark): not called blurry.
+  return { lum: lum / n, sharp: coarse / n < 4 ? SPOT_SHARP : fine / coarse };
+}
+function spotFrame(src, w, h, crop, into) {
+  const k = crop || 1, z = Math.min(1, 1600 / Math.max(w * k, h * k)), c = into || document.createElement("canvas");
+  c.width = Math.round(w * k * z); c.height = Math.round(h * k * z);
+  c.getContext("2d").drawImage(src, w * (1 - k) / 2, h * (1 - k) / 2, w * k, h * k, 0, 0, c.width, c.height);
+  return c;
+}
+// Watches the camera until the view ahead is sharp and the picture steady, or
+// until max. Resolves to the sharpest frame seen, {canvas, sharp, ms}, or null.
+// stop() is asked at every look: true ends it with what there is.
+function spotSharpest(run, v, crop, min, max, stop) {
+  return new Promise((done) => {
+    const g = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    const t0 = Date.now();
+    let prev = null, steady = 0, spare = null;
+    run.best = null;
+    const near = (a, b, tol) => Math.abs(a - b) <= tol * Math.max(Math.abs(b), 0.001);
+    const look = () => {
+      if (spotAuto.run !== run || run.saved) { done(null); return; }
+      const age = Date.now() - t0;
+      let cur = null;
+      if (v.videoWidth && v.readyState >= 2) {
+        cur = spotAhead(g, v, v.videoWidth, v.videoHeight, crop);
+        const lit = prev && near(cur.lum, prev.lum, SPOT_FOCUS_TOL);
+        steady = lit && near(cur.sharp, prev.sharp, SPOT_FOCUS_TOL * 3) ? steady + 1 : 0;
+        // The newest of equals; only once the brightness has settled, as the
+        // grain of a too dark first picture looks like detail.
+        if (lit && age >= 400 && (!run.best || cur.sharp >= run.best.sharp * 0.97)) {
+          const c = spotFrame(v, v.videoWidth, v.videoHeight, crop, spare);
+          spare = run.best ? run.best.canvas : null;
+          run.best = { canvas: c, sharp: cur.sharp, ms: age };
+        }
+        prev = cur;
+      }
+      const b = run.best;
+      if ((b && age >= min && steady >= 2 && cur.sharp >= SPOT_SHARP) || age >= max || stop()) { if (b) b.ms = age; done(b); return; }
+      run.timer = setTimeout(look, SPOT_FOCUS_STEP_MS);
+    };
+    look();
+  });
+}
+// The main camera stayed on the dashboard, and a page cannot tell an iPhone
+// where to focus. Its ultra-wide camera keeps near and far sharp at once: one
+// picture from that, cut to the same view. Null when there is none, it does not
+// answer, or it is no sharper; the main camera's picture is used then.
+async function spotWide(run, v, main) {
+  const gone = () => spotAuto.run !== run || run.saved;
+  let s = null;
+  try {
+    const cams = await navigator.mediaDevices.enumerateDevices();
+    const cam = cams.find((d) => d.kind === "videoinput" && /ultra.?wide|超广角|超廣角/i.test(d.label) && !/front|前/i.test(d.label));
+    if (!cam || gone()) return null;
+    run.stream.getTracks().forEach((t) => t.stop());   // an iPhone runs one at a time
+    let late = false;
+    const ask = navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: cam.deviceId }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+    ask.then((x) => { if (late) x.getTracks().forEach((t) => t.stop()); }).catch(() => {});
+    s = await Promise.race([ask, new Promise((_, no) => setTimeout(() => { late = true; no(new Error("no answer in 3 s")); }, 3000))]);
+    if (gone()) { s.getTracks().forEach((t) => t.stop()); return null; }
+    run.stream = s;
+    v.srcObject = s;
+    try { await v.play(); } catch (_) { /* muted inline */ }
+    const b = await spotSharpest(run, v, 0.5, 900, 2500, () => !spotMounted());
+    run.best = main;
+    if (!b || !spotMounted()) return null;
+    const use = b.sharp > main.sharp * 1.3;
+    spotLog(`view ahead blurry (${main.sharp.toFixed(3)}): wide camera ${b.sharp.toFixed(3)}, ${use ? "used" : "not sharper, not used"}`);
+    return use ? b : null;
+  } catch (e) {
+    spotLog(`view ahead blurry (${main.sharp.toFixed(3)}): wide camera failed: ${(e && (e.message || e.name)) || e}`);
+    return null;
+  } finally { if (!gone()) run.best = main; }
+}
+// Saves the main camera's frame, or the wide one's when that frame is blurry.
+// The small picture kept to recognise the view is always the main camera's.
+async function spotSnapSharp(run, v, main, msg) {
+  let use = main;
+  run.leave = () => { if (!run.saved) spotAutoSnap(run, v, main.canvas); };
+  if (main.sharp < SPOT_SHARP && spotMounted()) {
+    if (msg) msg.textContent = "Focusing on the view ahead…";
+    use = (await spotWide(run, v, main)) || main;
+  }
+  if (spotAuto.run !== run || run.saved) return;
+  spotAutoSnap(run, v, use.canvas, main.canvas);
+}
+// Waits for the camera to focus on the view ahead, then takes the photo.
+async function spotFocusWatch(run, v, msg) {
   // Ask for continuous focus where the camera lets a page choose; ignored
   // where it does not (iPhone focuses by itself).
   try {
@@ -1053,39 +1161,15 @@ function spotFocusWatch(run, v, msg) {
     const caps = tr && tr.getCapabilities ? tr.getCapabilities() : {};
     if (caps.focusMode && caps.focusMode.includes("continuous")) tr.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
   } catch (_) { /* not offered */ }
-  const c = document.createElement("canvas"); c.width = 64; c.height = 48;
-  const g = c.getContext("2d", { willReadFrequently: true });
-  const t0 = Date.now();
-  let prev = null, steady = 0;
   if (msg) msg.textContent = "Focusing…";
-  const look = () => {
-    if (spotAuto.run !== run) return;
-    const age = Date.now() - t0;
-    let cur = null;
-    if (v.videoWidth && v.readyState >= 2) {
-      g.drawImage(v, 0, 0, 64, 48);
-      const px = g.getImageData(0, 0, 64, 48).data;
-      let lum = 0, sharp = 0, last = 0;
-      for (let i = 0; i < 64 * 48; i++) {
-        const y = (px[i * 4] + px[i * 4 + 1] * 2 + px[i * 4 + 2]) / 4;
-        lum += y;
-        if (i % 64) sharp += Math.abs(y - last);
-        last = y;
-      }
-      cur = { lum: lum / 3072, sharp: sharp / 3024 };
-    }
-    const near = (a, b) => Math.abs(a - b) <= SPOT_FOCUS_TOL * Math.max(Math.abs(b), 1);
-    if (cur && prev && near(cur.lum, prev.lum) && near(cur.sharp, prev.sharp)) steady++;
-    else steady = 0;
-    prev = cur;
-    if ((cur && age >= SPOT_FOCUS_MIN_MS && steady >= 2) || age >= SPOT_FOCUS_MAX_MS) {
-      spotLog(`photo after ${(age / 1000).toFixed(1)} s ${steady >= 2 ? "(camera settled)" : "(camera still adjusting: taken anyway)"}`);
-      spotAutoSnap(run, v);
-      return;
-    }
-    run.timer = setTimeout(look, SPOT_FOCUS_STEP_MS);
-  };
-  look();
+  const mounted = spotMounted();
+  // The app left while it focuses: the best picture so far.
+  run.leave = () => { if (!run.saved && run.best) { spotLog("app left while focusing: best photo so far"); spotAutoSnap(run, v, run.best.canvas); } };
+  const b = await spotSharpest(run, v, 1, SPOT_FOCUS_MIN_MS, SPOT_FOCUS_MAX_MS, () => mounted && !spotMounted());
+  if (spotAuto.run !== run || run.saved) return;
+  if (!b) { spotAutoSnap(run, v); return; }     // no picture at all: tried again there
+  spotLog(`photo after ${(b.ms / 1000).toFixed(1)} s (view ahead ${b.sharp >= SPOT_SHARP ? "sharp" : "blurry"}, ${b.sharp.toFixed(3)})`);
+  spotSnapSharp(run, v, b, msg);
 }
 function spotGrid(g, v) {
   g.drawImage(v, 0, 0, 16, 12);
@@ -1130,7 +1214,11 @@ function spotStillWatch(run, v, msg) {
       }
     }
     spotLog(why);
-    spotAutoSnap(run, v, src === v ? null : src);
+    if (src !== v) { spotAutoSnap(run, v, src); return; }
+    run.now = null;
+    let sharp = SPOT_SHARP;
+    try { sharp = spotAhead(document.createElement("canvas").getContext("2d", { willReadFrequently: true }), v, v.videoWidth, v.videoHeight).sharp; } catch (_) { /* taken as it is */ }
+    spotSnapSharp(run, v, { canvas: spotFrame(v, v.videoWidth, v.videoHeight), sharp }, msg);
   };
   const stoppedFor = () => (stillSince ? Date.now() - stillSince : 0);
   // Taken now: tapped, or the car said Park.
@@ -1180,8 +1268,9 @@ function spotStillWatch(run, v, msg) {
   };
   look();
 }
-async function spotAutoSnap(run, v, frame) {
-  // frame: a kept earlier frame (a canvas) to save instead of the camera now.
+async function spotAutoSnap(run, v, frame, view) {
+  // frame: a kept frame (a canvas) to save instead of the camera now. view: the
+  // main camera's frame, when the one saved came from the wide camera.
   const box = spotAutoBox(), msg = box.querySelector(".spa-msg");
   const src = frame || v;
   const w = frame ? frame.width : v.videoWidth, hgt = frame ? frame.height : v.videoHeight;
@@ -1196,7 +1285,7 @@ async function spotAutoSnap(run, v, frame) {
   c.width = Math.round(w * k); c.height = Math.round(hgt * k);
   c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
   let thumb = null;
-  try { thumb = spotThumb(src); } catch (_) { /* no thumb: no same-spot check */ }
+  try { thumb = spotThumb(view || src); } catch (_) { /* no thumb: no same-spot check */ }
   spotAutoRelease(run);
   msg.textContent = "Saving…";
   const meta = spotMeta();
