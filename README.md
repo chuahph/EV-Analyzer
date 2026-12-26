@@ -549,7 +549,8 @@ version that is running.
 
 The automatic update changes the app only. New versions of the server's own
 scripts (`ev`, the bridge, the car's settings) run as root there, so they wait
-for a tap on **⟳ Update now**; the first page says when there are some. A server
+for a tap on **⟳ Update now**; the first page says when there are some. A new list
+of what the car sends goes to the car after that tap, by itself. A server
 set up before 26 December 2026 needs this once to know the buttons:
 
 ```bash
@@ -894,7 +895,7 @@ scripts/telemetry/
                     The app serves all three itself (/vm, /car and
                     /scripts/telemetry/bridge.py), from the code it runs, so
                     a relay is only ever built from your own fork.
-tests/              pytest suite (800 tests)
+tests/              pytest suite (802 tests)
 ```
 
 ## Tests

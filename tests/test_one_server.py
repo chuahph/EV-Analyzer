@@ -488,6 +488,40 @@ def test_the_apps_buttons_reach_the_server(tmp_path, monkeypatch):
     assert run("connect")[0] == [] and not ask.exists()
 
 
+def test_new_telemetry_reaches_the_car_from_one_tap(tmp_path):
+    """A field added to what the car sends: Update now fetches the new list and
+    sends it to the car, with nothing typed on the server."""
+    run, ask = _box(tmp_path), tmp_path / "data" / "update.request"
+    lib, src = (tmp_path / d / "02-configure-vehicle.sh" for d in ("lib", "src/scripts/telemetry"))
+    (tmp_path / "bin/curl").write_text("""#!/bin/bash
+case "$*" in *setup/status*) echo '{"driving":false,"linked":true,"paired":true}';; esac
+""")
+    sent = tmp_path / "sent"
+    lib.write_text(f"echo old >> {sent}\n")
+    (tmp_path / "etc/connected").write_text("1")          # the car has the old list
+    src.write_text(lib.read_text())
+    ask.write_text("update")
+    run("connect")
+    assert not sent.exists()                               # nothing new for the car
+    src.write_text(f"echo new >> {sent}\n")
+    run("update", "auto")
+    run("connect")
+    assert not sent.exists()                               # the timer leaves it for a tap
+    ask.write_text("update")
+    run("connect")
+    run("connect")
+    assert sent.read_text() == "new\n"                    # once, in the same minute
+    assert json.loads((tmp_path / "data/connect.json").read_text())["state"] == "sent"
+
+
+def test_new_telemetry_waits_while_the_car_is_driven(tmp_path):
+    run = _box(tmp_path, "before")
+    (tmp_path / "src/scripts/telemetry/02-configure-vehicle.sh").write_text("echo new\n")
+    run("refresh")
+    assert not (tmp_path / "etc/resend").exists()
+    assert (tmp_path / "lib/02-configure-vehicle.sh").read_text() != "echo new\n"
+
+
 @pytest.mark.parametrize("when,needed,reboots", [("never", True, True), ("never", False, False), ("before", True, False)])
 def test_the_server_restarts_at_night_only_when_ubuntu_asks_and_nobody_drives(tmp_path, when, needed, reboots):
     run = _box(tmp_path, when)

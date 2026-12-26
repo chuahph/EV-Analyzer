@@ -64,7 +64,10 @@ connect() {
   exec 9>/run/ev-connect.lock; flock -n 9 || return 0
   local done_f="$ETC/connected" next_f=/run/ev-connect.next tries_f=/run/ev-connect.tries
   # Asked for again on the setup page: start over at once.
-  if [ -f "$DATA/connect.request" ]; then rm -f "$DATA/connect.request" "$done_f" "$next_f" "$tries_f"; fi
+  # Or the update brought a new list of what the car should send.
+  if [ -f "$DATA/connect.request" ] || [ -f "$ETC/resend" ]; then
+    rm -f "$DATA/connect.request" "$ETC/resend" "$done_f" "$next_f" "$tries_f"
+  fi
   [ -f "$done_f" ] && return 0
   [ -f "$next_f" ] && [ "$(date +%s)" -lt "$(cat "$next_f")" ] && return 0
   local st; st=$(key_curl -f "$LOCAL/api/setup/status" 2>/dev/null) || return 0
@@ -136,7 +139,13 @@ refresh() {   # this file, its timers and the car's scripts, from the version fe
   bash -n "$SRC/scripts/setup/ev"; python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$SRC/scripts/telemetry/bridge.py"
   install -m 755 "$SRC/scripts/setup/ev" /usr/local/bin/ev
   mkdir -p "$LIB"
-  install -m 644 "$SRC/scripts/telemetry/02-configure-vehicle.sh" "$LIB/"
+  # What the car is asked to send. A new list goes to the car by itself: connect
+  # finds the request within a minute. Not during a drive; the next tap does it.
+  if ! cmp -s "$SRC/scripts/telemetry/02-configure-vehicle.sh" "$LIB/02-configure-vehicle.sh" && ! driving; then
+    bash -n "$SRC/scripts/telemetry/02-configure-vehicle.sh"
+    install -m 644 "$SRC/scripts/telemetry/02-configure-vehicle.sh" "$LIB/"
+    : > "$ETC/resend"
+  fi
   # The bridge takes the car's data: swapped only while the car is not driving.
   if ! cmp -s "$SRC/scripts/telemetry/bridge.py" "$LIB/bridge.py" && ! driving; then
     install -m 644 "$SRC/scripts/telemetry/bridge.py" "$LIB/"
