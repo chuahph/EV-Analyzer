@@ -67,7 +67,7 @@
             <button type="button" class="btn btn-mini" data-server="update">⟳ Update now</button>
             <button type="button" class="btn btn-mini" data-server="restart">Restart app</button>
             <button type="button" class="btn btn-mini" data-server="reboot">Restart server</button>
-            <p id="server-say" role="status"></p>
+            <p id="server-say" data-server-say role="status"></p>
           </div>
           <p class="home-foot-app">EV Analyzer</p>
           <p class="home-foot-note">Works with Tesla vehicles · not affiliated with Tesla, Inc.</p>
@@ -387,6 +387,7 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
         the app acts up, and <strong>Restart server</strong> restarts everything (about 3 minutes). The
         server picks up a tap within a minute, and asks first if the car is being driven. A page
         that says <strong>502</strong> for a few minutes is an update or a restart under way.
+        When a bar on the dashboard says an update is waiting, tap its <strong>Update now</strong> while parked.
       </p>
       <p class="guide-tip">
         🔔 <strong>Alerts on Telegram:</strong> tap <strong>⚙️ Settings</strong> at the bottom of the
@@ -523,6 +524,11 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
          renderGlance() in app.js. Opens by itself when a phone is turned
          sideways, and from the Glance shortcut on a wide screen. -->
     <section id="glance" class="glance" aria-label="Summary at a glance"></section>
+    <!-- An update that waits for a tap (app.js, serverInit). -->
+    <div id="server-bar" class="server-bar hidden" role="group" aria-label="Server update">
+      <p data-server-say role="status"></p>
+      <button type="button" class="btn btn-mini btn-accent" data-server="update">⟳ Update now</button>
+    </div>
     <!-- Driving score for the whole window (above the KPI boxes), filled by app.js. -->
     <section id="score-banner" class="score-banner" style="display:none"></section>
     <hr id="sep-score" class="sep" style="display:none" />

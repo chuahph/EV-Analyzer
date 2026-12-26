@@ -544,6 +544,40 @@ def test_the_server_restarts_at_night_only_when_ubuntu_asks_and_nobody_drives(tm
     assert ("systemctl-reboot" in run("night")[0]) is reboots
 
 
+def test_a_waiting_update_is_told_once_by_day_and_not_during_a_drive(client, box, monkeypatch):
+    from datetime import datetime
+
+    from app import notifications, sync
+    from app.api import routes
+    from app.database import SessionLocal
+
+    sent, hour, drives = [], [8], [False]
+    monkeypatch.setattr(notifications, "notify", lambda s, title, body, tag=None: sent.append(tag))
+    monkeypatch.setattr(sync, "now_local", lambda: datetime(2026, 12, 27, hour[0], 5))
+    monkeypatch.setattr(one_server, "driving", lambda s: drives[0])
+
+    def look():
+        with SessionLocal() as s:
+            return routes._tell_tools_waiting(s)
+
+    hour[0] = 10
+    (box / "update.json").write_text(json.dumps({"state": "done", "tools": one_server._my_tools()}))
+    assert not look()                                    # nothing waits
+    (box / "update.json").write_text('{"state":"done","tools":"old"}')
+    for h in (8, 21):
+        hour[0] = h
+        assert not look()                                # nobody is woken
+    hour[0], drives[0] = 10, True
+    assert not look()
+    drives[0] = False
+    (box / "update.request").write_text("update")
+    assert not look()                                    # already tapped
+    (box / "update.request").unlink()
+    assert look() and not look() and sent == ["server-update"]
+    monkeypatch.setattr(one_server, "_my_tools", lambda: "newer")
+    assert look() and len(sent) == 2                     # the next one is told again
+
+
 def test_the_server_buttons_need_the_passcode_and_a_parked_car(client, box, monkeypatch):
     key = {"x-sync-key": "k" * 48}
     assert client.post("/api/server/update", headers=key).status_code == 401

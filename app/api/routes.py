@@ -6030,6 +6030,29 @@ def _auto_check_alerts(session: Session) -> bool:
         return False
 
 
+def _tell_tools_waiting(session: Session) -> bool:
+    """One message for each update that waits for a tap on Update now (the
+    server's own tools, or a new list of what the car sends), 9 am to 9 pm."""
+    from .. import one_server
+
+    try:
+        if not ALERTS_CHECK_HOUR <= sync_mod.now_local().hour < 21:
+            return False
+        which = one_server.tap_wanted(session)
+        if not which:
+            return False
+        state.put(session, state.TOOLS_TOLD_KEY, which)
+        session.commit()
+        notifications.notify(session, "Your server has an update waiting",
+                             "Open EV Analyzer while parked and tap Update now. Trips and Live carry on meanwhile.",
+                             tag="server-update")
+        session.commit()
+        return True
+    except Exception:  # noqa: BLE001 — never let this break the sync
+        session.rollback()
+        return False
+
+
 def _settle_shadows(session: Session) -> int:
     # Bounded, and skipped rather than waited out. Settling is retried on every
     # sync tick and dashboard load, so missing one costs nothing — whereas a
@@ -6158,6 +6181,7 @@ def sync_now(wake: bool = Query(False), session: Session = Depends(get_session))
     # Tesla must not also cost the trip the car already streamed.
     _settle_shadows(session)
     _auto_check_alerts(session)
+    _tell_tools_waiting(session)
     # Carry what the car streamed into the history the dashboard reads. Also
     # before the poll, and for the same reason: this depends on nothing
     # outside the database, so a Tesla API that is down, rate-limited or

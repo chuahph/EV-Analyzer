@@ -556,7 +556,8 @@ version that is running.
 
 The automatic update changes the app only. New versions of the server's own
 scripts (`ev`, the bridge, the car's settings) run as root there, so they wait
-for a tap on **⟳ Update now**; the first page says when there are some. A new list
+for a tap on **⟳ Update now**; the app says when there are some (the first page,
+a bar on the dashboard, and one message by day if alerts are on). A new list
 of what the car sends goes to the car after that tap, by itself. A server
 set up before 26 December 2026 needs this once to know the buttons:
 

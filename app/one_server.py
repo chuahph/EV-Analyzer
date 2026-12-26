@@ -208,15 +208,31 @@ _SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 _TOOLS = ("setup/ev", "telemetry/02-configure-vehicle.sh", "telemetry/bridge.py")
 
 
+def _my_tools() -> str | None:
+    try:
+        return hashlib.sha256(b"".join((_SCRIPTS / t).read_bytes() for t in _TOOLS)).hexdigest()[:16]
+    except OSError:
+        return None
+
+
 def tools_new(told: dict) -> bool:
     """The server's own tools differ from the ones that came with this version
     (scripts/setup/ev, tools_id). Those run as root, so the nightly update
     leaves them alone, and they wait for a tap on Update now."""
-    try:
-        mine = hashlib.sha256(b"".join((_SCRIPTS / t).read_bytes() for t in _TOOLS)).hexdigest()[:16]
-    except OSError:
-        return False
-    return bool(told.get("tools")) and told["tools"] != mine
+    mine = _my_tools()
+    return bool(mine and told.get("tools")) and told["tools"] != mine
+
+
+def tap_wanted(session: Session) -> str | None:
+    """Which waiting update to tell the owner about: its id, or None when there is
+    none, they were told already, a tap is under way, or the car is driving."""
+    told = _told("update.json") if enabled() else {}
+    if not tools_new(told) or told.get("state") in ("looking", "updating", "rebooting"):
+        return None
+    mine = _my_tools()
+    if (_state_dir() / "update.request").exists() or state.get(session, state.TOOLS_TOLD_KEY) == mine:
+        return None
+    return None if driving(session) else mine
 
 
 @router.get("/api/server")

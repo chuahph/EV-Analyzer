@@ -175,6 +175,8 @@ MATRIX_SINCE_KEY = "matrix_since"  # JSON {last_trips} or {from}: where the
 # report starts at the telemetry cutover (see driving_matrix).
 ALERTS_CHECK_DAY_KEY = "alerts_check_day"  # local date of the last automatic
 # run of the trend alerts on a one-server install (no cron calls them there).
+TOOLS_TOLD_KEY = "tools_told"  # the server-tools version the owner was last told
+# is waiting for a tap on Update now, so each one is told once.
 ARRIVAL_REPAIR_AT_KEY = "arrival_repair_at"  # epoch of the last automatic
 # run of /api/repair-arrivals. That job reclaims the last few hundred metres of
 # a trip whose stream died before the car finished parking — underground, most

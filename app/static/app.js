@@ -5839,20 +5839,26 @@ async function serverCall(path, post) {
   const r = await fetch("/api/server" + path, { method: post ? "POST" : "GET", cache: "no-store" });
   return { code: r.status, body: await r.json().catch(() => ({})) };
 }
+let serverBusy = false, serverLooked = 0;
+const serverSay = (t) => document.querySelectorAll("[data-server-say]").forEach((e) => { e.textContent = t; });
 async function serverInit() {
-  if (STATIC_MODE) return;
+  if (STATIC_MODE || serverBusy) return;
+  serverLooked = Date.now();
   try {
     const { code, body } = await serverCall("");
-    if (code !== 200 || !body.can) return;
+    if (code !== 200 || !body.can || serverBusy) return;
     document.getElementById("server-box").classList.remove("hidden");
-    if (body.tools_new) document.getElementById("server-say").textContent = "Your server has an update waiting. Tap Update now.";
+    // Stays until it is done, but not during a drive.
+    document.getElementById("server-bar").classList.toggle("hidden", !body.tools_new || body.driving);
+    serverSay(body.tools_new ? "Your server has an update waiting. Tap Update now." : "");
   } catch (_) { /* offline: no buttons */ }
 }
 async function serverDo(what) {
-  const btns = [...document.querySelectorAll("#server-box [data-server]")];
-  const say = (t) => { document.getElementById("server-say").textContent = t; };
-  const end = (t) => { say(t); btns.forEach((b) => { b.disabled = false; }); };
+  const btns = [...document.querySelectorAll("[data-server]")];
+  const say = serverSay;
+  const end = (t) => { serverBusy = false; say(t); btns.forEach((b) => { b.disabled = false; }); };
   if (what === "reboot" && !confirm("Restart the server? The app is away for about 3 minutes. The car keeps its readings and sends them afterwards.")) return;
+  serverBusy = true;
   btns.forEach((b) => { b.disabled = true; });
   say("Asking the server…");
   let got;
@@ -5884,9 +5890,13 @@ async function serverDo(what) {
   }
   end("This is taking longer than usual. Look again in a few minutes.");
 }
-document.getElementById("server-box")?.addEventListener("click", (e) => {
+["server-box", "server-bar"].forEach((id) => document.getElementById(id)?.addEventListener("click", (e) => {
   const b = e.target.closest("[data-server]");
   if (b) serverDo(b.dataset.server);
+}));
+// A home-screen app comes back without loading again: look then too.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && Date.now() - serverLooked > 5 * 60000) serverInit();
 });
 serverInit();
 tickClock();
