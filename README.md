@@ -59,11 +59,9 @@ Afterwards the same line with a word at the end does the upkeep: `map` (add a
 Google map key), `status`, `update`. On the server itself: `sudo ev status`,
 `ev update`, `ev logs`. To install from a fork: `EV_REPO=https://github.com/you/EV-Analyzer bash <(...)`.
 
-Installs with the app on Render and the receiver on its own box keep working,
-and the Render, Supabase and cron sections below are for those. New installs do
-not need them: move an old one with the script below.
+### Moving an older install onto one server
 
-### Moving a Render install onto its receiver box
+Only for a copy whose app still runs on Render, with the receiver on its own box.
 
 In the SSH window of the box the car already streams to:
 
@@ -345,11 +343,12 @@ Nothing polls it for a journey, so a trip is bounded by the gear change the car
 itself reported rather than inferred between two snapshots minutes apart.
 
 ```
-  Car ──mTLS WebSocket──▶ your VM ──ZMQ──▶ bridge.py ──HTTPS──▶ /api/telemetry
-                     (tesla/fleet-telemetry)                    (this app)
+  Car ──mTLS WebSocket──▶ receiver ──ZMQ──▶ bridge.py ──HTTPS──▶ /api/telemetry
+                  (tesla/fleet-telemetry)                       (this app)
+                  └──────────────── all on your one server ────────────────┘
 ```
 
-**The VM stores nothing.** It holds the keys and forwards records. The bridge
+**The receiver stores nothing.** It forwards records, and the app beside it keeps the history. The bridge
 keeps a small disk spool, and only for the one hop the car cannot re-send: the
 car buffers and replays what it could not deliver (measured — a 35-minute drive
 arrived 36 minutes late and rebuilt to within 0.4%), but once it has handed a
@@ -382,14 +381,6 @@ sends each as invalid when the route ends, which clears it; a destination not
 refreshed for 30 minutes is dropped. `RouteLine` and `GpsHeading` are
 live-only, never stored, and the stored history keeps `Location` at 30 s.
 
-To turn it on for a car set up before this, update the bridge and re-send the
-configuration on the relay VM:
-
-```bash
-sudo curl -sL $APP_URL/scripts/telemetry/bridge.py -o /opt/tesla-bridge/bridge.py && sudo systemctl restart tesla-bridge
-curl -sL $APP_URL/car -o c.sh && sudo bash c.sh
-```
-
 **Refresh:** the car's position arrives every second; between fixes the
 arrow and the view glide on at the car's speed and heading (five steps a
 second, at most 1.5 s ahead), so the map moves smoothly. The car sends minutes
@@ -397,9 +388,9 @@ and miles to arrival every 10 s at best; between them the km to go counts
 down with the odometer and the minutes with the clock.
 
 **Google Maps with live traffic** (optional, closest to the car's own map):
-set `GOOGLE_MAPS_KEY` in Render and the map is Google's, in a dark night
-style, with Google's live traffic colours on every road (the route line is
-drawn wide and translucent so the traffic shows through it). To get a key:
+with a Google key the map is Google's, in a dark night style, with Google's
+live traffic colours on every road (the route line is drawn wide and
+translucent so the traffic shows through it). To get a key:
 
 1. Google Cloud console → pick or create a project → **APIs & Services →
    Library** → enable **Maps JavaScript API**. Google asks for a billing
@@ -407,18 +398,23 @@ drawn wide and translucent so the traffic shows through it). To get a key:
    page, inside Google's free monthly allowance.
 2. **APIs & Services → Credentials → Create credentials → API key**.
 3. Edit the key: **Application restrictions → Websites**, add
-   `https://evperkm.xyz/*` (and your onrender.com address if you use it);
-   **API restrictions → Restrict key → Maps JavaScript API**. Save.
-4. Render → the service → **Environment** → add `GOOGLE_MAPS_KEY` = the key →
-   save (Render redeploys).
+   `https://<your-domain>/*`; **API restrictions → Restrict key → Maps
+   JavaScript API**. Save.
+4. For a map that turns with the car: **Google Maps Platform → Map management →
+   Create Map ID**, any name, Map type **JavaScript**, **Vector** (tick Tilt and
+   Rotation) → Save.
+5. In [Google Cloud Shell](https://shell.cloud.google.com), paste the setup line
+   with `map` at the end. It asks for the key and the Map ID and restarts the app:
+   ```bash
+   bash <(curl -sL https://chuahph.github.io/EV-Analyzer/setup) map
+   ```
+   If the server was not made with the setup line (an older install that was
+   moved), type this in its SSH window instead:
+   `sudo ev set GOOGLE_MAPS_KEY=<key> GOOGLE_MAPS_MAP_ID=<id>`
 
-**Heading-up (optional):** with a Map ID as well, the map is Google's vector
-map and turns with the car, the road ahead up, the car's arrow drawn by the
-page low in the map (78% of the way down) so most of the view is the road
-ahead. Without one the
-map stays north up. Google Cloud → **Google Maps Platform → Map management →
-Create Map ID**: any name, Map type **JavaScript**, **Vector** (tick Tilt and
-Rotation) → Save, then add its ID to Render as `GOOGLE_MAPS_MAP_ID`.
+With a Map ID the map is Google's vector map and turns with the car, the road
+ahead up, the car's arrow drawn by the page low in the map (78% of the way
+down) so most of the view is the road ahead. Without one it stays north up.
 
 The route is drawn solid blue with a dark edge. While a destination is set
 and no line can be drawn, a note on the map says why ("No route from the car
@@ -435,90 +431,29 @@ Leaflet is served from `app/static/vendor/`.
 
 ### Setting it up
 
-> New set-ups should use the [quick setup](#quick-setup-one-server-one-paste): one
-> paste does all of this. What follows is the longer way, with the app on Render
-> and the receiver on its own box.
+The [quick setup](#quick-setup-one-server-one-paste) does all of it: the
+receiver, its certificate, the key pair, and sending the car its settings. What
+it relies on:
 
-Two scripts, plus one step only a human with a phone can do. Both are
-re-runnable: every step checks for its own result first, so a failure halfway
-through is fixed by running it again.
+- **A domain of your own.** Tesla only streams to a host under the domain the app
+  registered, and the car needs a publicly trusted certificate there. The app
+  sits on `<your-domain>`, the receiver on `telemetry.<your-domain>`.
+- **DNS only** (grey cloud) for both records. Cloudflare's proxy ends TLS, and
+  the car's mutual-TLS handshake cannot survive that.
+- **One port, two readers.** The car and the browser both come to 443; nginx
+  tells them apart by the name asked for, before anything is decrypted, and
+  passes the car's connection to `tesla/fleet-telemetry` untouched.
+- **Settings signed on the server.** The configuration must be signed by the
+  virtual key paired with the car. The private key stays in `/etc/tesla/keys`,
+  so the signing happens there, with Tesla's own vehicle-command proxy.
+- **The key first, then the sign-in.** The first sign-in registers the domain
+  with Tesla, which reads the public key at that moment. The checklist at
+  `/setup` keeps the order.
+- **Google billing upgraded to pay-as-you-go.** A new account is a 90-day trial,
+  and the server stops when it ends otherwise.
 
-**0. A domain and a server.** The receiver needs a hostname of its own with
-a publicly trusted certificate, so a domain you control is required (any
-registrar; Cloudflare's is at cost and manages the DNS too).
-
-- **Domain registered with Tesla**: Tesla only streams to a relay whose
-  hostname sits under the app's registered partner domain, so a relay at
-  `telemetry.<yourdomain>` needs `<yourdomain>` registered — not
-  `*.onrender.com` (Step 3 otherwise fails with "hostname domain does not
-  match with partner account"). Either put the app itself on your domain
-  (Render → Settings → Custom Domains, where your plan offers it), or keep the
-  `onrender.com` address, set `TESLA_PARTNER_DOMAIN=<yourdomain>` in Render,
-  add `https://<yourdomain>` to the Tesla app's Allowed Origins, and serve the
-  key on the bare domain with a Cloudflare Worker that proxies
-  `/.well-known/appspecific/com.tesla.3p.public-key.pem` from the app (the
-  in-app setup guide, step 5f, has the code).
-- **Google Cloud billing**: upgrade the account to pay-as-you-go straight
-  away. A new account is a 90-day trial, and when it ends Google stops the
-  server unless the account was upgraded. The e2-micro stays free afterwards.
-- **Server**: Google Cloud → Compute Engine → Create instance: `e2-micro`
-  (free tier) in `us-central1`, `us-west1` or `us-east1`; boot disk
-  **Ubuntu 24.04 LTS (x86/64)**, standard persistent disk, 30 GB or less;
-  firewall **Allow HTTP** and **Allow HTTPS** (the car connects on 443, and
-  certbot's challenge needs 80). Then VPC network → IP addresses → promote its
-  external address to **static**, or it changes on restart and the car loses
-  the receiver.
-- **DNS**: an `A` record `telemetry.<yourdomain>` → that static IP. On
-  Cloudflare set it **DNS only** (grey cloud): the proxy terminates TLS, and
-  the car's mutual-TLS handshake cannot survive that. The setup script checks
-  the record resolves to the box before it orders a certificate.
-
-**1. Stand up the receiver** — open the VM's browser SSH and run:
-
-```bash
-curl -sL https://<your-app>/vm -o v.sh && sudo bash v.sh
-```
-
-It prompts for the telemetry hostname (no default), the app URL (defaults to
-the app that served the script), `SYNC_KEY` (same value as the app's; shown
-back as its length and last 4 characters, with any stray control keys
-stripped) and an optional Let's Encrypt email. A blank hostname or app URL
-stops the script: there is no fallback to anyone else's servers. All four are
-saved to `/etc/tesla/bridge.env`, which step 3 reads back.
-
-Installs `tesla/fleet-telemetry`, generates the keypair into `/etc/tesla/keys`,
-and installs the bridge as a service. (`/vm`, `/car` and the bridge are served
-by your own app from the code it is running, so the relay is built from your
-fork at the deployed commit and never from another repository or domain. The
-URL is short because Google's SSH-in-browser will not reliably paste on iOS.)
-
-**2. Publish the key, register the domain, pair the virtual key.** Needs a
-browser and the Tesla app; the setup script deliberately does not attempt it.
-
-- Copy the public key the script printed (also in `/etc/tesla/NEXT-STEPS.txt`)
-  into Render → Environment as `TESLA_PUBLIC_KEY` (the whole block); the app
-  serves it at Tesla's well-known path. Kept out of the repo so your fork stays
-  identical to the original and syncing never touches it. (The committed file
-  is only the fallback when the variable is unset.)
-- Only then sign in with Tesla from the app. The first sign-in from an address
-  registers that domain with Tesla, which reads the key at that moment — and
-  the app does not register the same domain twice, so signing in before the
-  key is published leaves Tesla holding the wrong one.
-- Pair the key with the car: open `https://tesla.com/_ak/<registered domain>`
-  (the app's domain, or `TESLA_PARTNER_DOMAIN` when set) on the phone with the
-  Tesla app and approve.
-
-**3. Tell the car to stream:**
-
-```bash
-curl -sL https://<your-app>/car -o c.sh && sudo bash c.sh
-```
-
-The configuration must be **signed by the virtual key paired to the vehicle**,
-and that key never leaves the VM — so the signing happens there, using Tesla's
-own vehicle-command proxy rather than anything hand-rolled. The access token
-travels the other way: fetched from the app for that one run, written to tmpfs,
-never to disk.
+`sudo ev connect` sends the car its settings if they have not gone yet; the
+button on `/setup` asks for them to be sent again.
 
 ### What streams, and the one thing to know about it
 
@@ -548,200 +483,47 @@ normal — it is the car's own acknowledgement that is worth waiting for.
 
 If the path breaks, the watchdog says so: an awake, reachable car that has
 streamed nothing for `BRIDGE_QUIET_ALERT_MIN` minutes raises an alert. That
-check runs in the polling tick, which is why the cron below still matters.
+check runs in the server's [30-minute check](#keeping-it-in-sync).
 
 ---
 
 ## Database
 
-Any SQLAlchemy URL works via `DATABASE_URL`; SQLite is the default and is fine
-locally. A hosted deployment wants Postgres, because Render's disk is
-ephemeral — the container is rebuilt on every deploy, and anything not in the
-database is gone.
+On the server it is one SQLite file, `/var/lib/ev-analyzer/tesla_analyzer.db`,
+on the server's own disk, so there is no database account and no transfer or
+compute allowance to watch. It is [backed up](#automated-backups) every night.
 
-**Supabase** is the recommended free option: its free tier does not meter
-compute hours, so no cron cadence can run up a bill, and it pauses a project
-only after 7 days of zero activity — which any cron makes moot.
-
-**Neon** also works but meters compute with a 5-minute auto-suspend: a cron
-tighter than that keeps it active around the clock and spends the 100 CU-hour
-monthly cap in roughly half a month. The recommended 30-minute watchdog (see
-[Choosing the interval](#choosing-the-interval)) stays well clear of that.
-
-Render's legacy `postgres://` scheme is normalised automatically, and hosted
-databases that drop idle connections are handled with pre-ping, so neither
-needs anything from you.
+Any SQLAlchemy URL works through `DATABASE_URL`, Postgres included.
+`app/copy_db.py` copies the history of another database into a new, empty one.
 
 Schema changes are applied at boot, additively. A guard the data cannot
 satisfy is declined rather than failed — a unique index that would conflict
 with existing duplicates leaves the app running and says so in
 `/api/health` under `schema`, rather than taking the deployment down.
 
-### Emergency fallback: moving to a fresh database
-
-Supabase's free tier caps monthly network transfer at 5 GB, and that can be
-exhausted by a query pulling more rows than its caller needs, run often
-enough. It happened on this project's previous provider (Neon) in September
-2026 — see `app/database.py`'s `_QUERY_LOG` for the instrumentation added to
-find it. Once a database is near its cap, moving does not fix the underlying
-query cost — only the code does — but a fresh project comes with a fresh
-monthly allowance, which keeps data flowing while that gets fixed. There is no
-grace period: over quota, a free project is restricted immediately (402s), not
-warned first.
-
-**1. Copy the data into a new, empty project** — a second Supabase project
-works, as does any other Postgres:
-
-```bash
-pg_dump "<LIVE_DB_URL>" --no-owner --no-acl -Fc -f backup.dump
-pg_restore --no-owner --no-acl --clean --if-exists -d "<NEW_DB_URL>" backup.dump
-```
-
-Use Supabase's **session pooler** string for both, not the direct connection:
-the direct one is IPv6-only, and a network without an IPv6 route (this
-project's GCP VM, for one) cannot reach it. The pooler's username is
-`postgres.<project-ref>`, not plain `postgres`. `pg_restore` into Supabase
-reports a page of errors about `storage.*` and `extensions.*` objects it
-cannot own — Supabase's own platform schema riding along in the dump.
-Harmless; check the application tables (`drives`, `charges`,
-`battery_readings`, `vehicles`) by row count instead.
-
-Do this while the live database still answers. A project already restricted
-may refuse the dump, and then the only copy is your last
-[automated backup](#automated-backups) — which is the case for setting one up
-before it is needed.
-
-**2. Switch**: Render dashboard → this service → Environment → set
-`DATABASE_URL` to the new project's connection string → Save. That alone
-redeploys; no code change. Anything the car streamed between the dump and the
-switch landed in the old database, so dump as close to the switch as you can.
-
 ---
 
-## Keeping it in sync (cron)
+## Keeping it in sync
 
-**One-server installs need none of this:** the server runs the check itself every
-30 minutes.
+There is nothing to set up: a timer on the server (`ev-tick`) calls `/api/sync`
+every 30 minutes. No outside cron service and no GitHub schedule is needed.
 
-For the hosted deployment (Render), something needs to hit `/api/sync` on a
-timer. **What that tick is for changed with Fleet Telemetry**: the car now
-streams its own trips and charges to the bridge, so the cron no longer logs
-driving — `/api/health` reports `"writes_history": false` and the role as
-`watchdog only`. What still depends on it is the part a one-way stream cannot
-do for itself: waking a car, proving reachability, and `_check_bridge_quiet`,
-which raises the alarm when the telemetry path has died. Reaching the car is
-the only thing that proves it is awake, so a stream that has gone silent can
-only be distinguished from a sleeping car by a poll.
+**What the check is for.** The car streams its own trips and charges, so the
+check does not log driving: `/api/health` reports `"writes_history": false`. It
+does what a one-way stream cannot do for itself. Reaching the car is the only
+thing that proves it is awake, so only a poll can tell a stream that has died
+from a car that is asleep. A late check costs no trip; a check that never comes
+costs the alarm. `/api/health` shows `sync.last_tick_min_ago`, and flags
+`sync.stale` when several were missed.
 
-The tick keeps no session state of its own any more. It used to run a full
-trip/charge state machine so that four other things could ask it whether the
-car was mid-journey; all four ask the stream's shadow now, which answers the
-same question from records arriving every twenty seconds rather than from a
-poll hours apart. With the machine went the escalations that fed it — an open
-trip no longer forces a read every tick, and an unprompted wake no longer
-opens a tight window — because both bought precision on polled trip
-boundaries that are not recorded here any more. A read happens when the
-interval has elapsed (the slower `CHARGE_POLL_INTERVAL_MIN` while the stream
-has a charge open) or when you press Sync.
+**Why 30 minutes, and not less.** Each check may read an awake car. Tesla bills
+those reads, and each one resets the car's sleep countdown, so a tight interval
+keeps the car awake and costs battery. With `BRIDGE_QUIET_ALERT_MIN` at 20, a
+dead stream is reported 20 to 50 minutes after it stops.
 
-That inverts the old advice. A tick that is late no longer costs a trip; a
-tick that never comes costs the alarm for a dead stream. The repo
-ships `.github/workflows/sync-car.yml` for this as a **backup**: it is scheduled
-every 15 minutes (GitHub delivers it roughly hourly) and does nothing until the
-`RENDER_URL` and `SYNC_KEY` repository secrets are set. Use an external cron
-service as the main watchdog (below); the workflow also has a manual
-`workflow_dispatch` button (Actions tab → Sync car from Tesla → Run workflow).
-
-**Why not GitHub Actions' own schedule?** GitHub
-[documents](https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#schedule)
-its `schedule` trigger as best-effort — runs can be delayed by several minutes,
-worse at the top of every hour, and can be skipped outright under load. A
-5-minute nominal interval can easily become 10-15 minutes in practice.
-
-Under telemetry that no longer costs a trip: the car streams its own journey
-and the stream does not care whether anything is polling. What it costs is the
-two things that still depend on the tick. A skipped run drifts past the fifteen
-minutes the host sleeps at, which stops the watchdog — and a watchdog that runs
-"usually" is not one, because the failure it catches is itself silent, so the
-one run that gets skipped is indistinguishable from the all-clear. A dedicated
-external cron service is simply more reliable than GitHub's for a job whose
-whole value is that it fires when nothing else would notice it hadn't.
-
-### Set up an external cron (required)
-
-Any service that can hit a URL on a schedule works. [cron-job.org](https://cron-job.org)
-is free and reliable enough for this:
-
-1. Create a free account.
-2. **Create cronjob** for
-   ```
-   https://<your-app>.onrender.com/api/sync?key=<SYNC_KEY>
-   ```
-   every **30 minutes** (`SYNC_KEY` is whatever you set in Render's environment
-   variables). See "choosing the interval" below for why not tighter.
-3. Save. That's it; no repository secrets or GitHub Actions involved.
-
-Render's free host sleeping between ticks is acceptable: each tick wakes it,
-and so does the telemetry bridge, which spools any batch it cannot deliver and
-resends it once the app answers. The only cost is a short loading splash on a
-dashboard opened after a quiet spell.
-
-Any similar service works the same way — UptimeRobot (as an "HTTP(s)" monitor,
-which incidentally also gets you uptime alerts for free), EasyCron, or your
-own always-on machine's system `cron` calling `curl`.
-
-### Choosing the interval
-
-**The host sleeping between ticks is fine; a tick that never completes is
-not.** Render's free tier stops the service after fifteen minutes with no
-inbound request, but nothing here runs on a timer inside the app — the watchdog
-check runs inside the `/api/sync` tick itself, so a tick that wakes the host
-still does its job. What can fail is the wake: a cold start takes 30-60
-seconds, and a cron service that gives up sooner may record a timeout. Give the
-job the longest timeout your cron service allows, and check it rather than
-guess: `/api/health` reports `sync.last_tick_min_ago` alongside
-`sync.every_min` — the cadence it has actually observed, not one it assumes —
-and flags `sync.stale` once the cron has missed several of its own beats.
-
-**Above a few minutes, or you pay Tesla.** Every tick may read `vehicle_data`
-on an awake car, subject to `SYNC_POLL_INTERVAL_MIN`. Those reads are billed,
-and each one is itself an activity signal that resets Tesla's sleep countdown
-— so a tight cron keeps the car awake, which costs real battery.
-
-**30 minutes is the recommended interval.** With `BRIDGE_QUIET_ALERT_MIN` at
-20, a dead telemetry path is
-reported 20-50 minutes after it dies — the right resolution for a fault whose
-remedy is a trip to the VM, and no reason to read the car more often.
-
-**Tightening it to keep the host awake is the tempting mistake.** A
-`/api/sync` under fifteen minutes would stop Render sleeping, but only by
-reading an awake car that often, forever — the one thing the interval is
-there to avoid.
-
-**Your database choice used to constrain this and mostly no longer does.**
-Every tick touches the database, so the interval decides how continuously that
-compute stays active. Supabase's free tier does not meter compute hours (it
-pauses a project only after 7 days of zero activity, which any cron makes
-moot), so the cadence is free indefinitely there. Neon's free tier *does*
-meter, with a 5-minute auto-suspend, but a 30-minute watchdog lets it suspend
-between ticks, so the recommended cadence is cheap there too.
-
-**How often you call this doesn't force how often the car is read.** The
-endpoint decides that for itself: it never reads a car that's asleep, and
-beyond that it only reads an online-but-idle car about once every
-`SYNC_POLL_INTERVAL_MIN` (2 minutes by default) — escalating to every tick
-only while a trip or charge is genuinely in progress, or the car just woke up
-on its own. That exemption is why the default was raised from 1 to 2: Tesla's
-Fleet API bills per data call, and 1-minute idle polling can spend a month's
-free credit in about three weeks, while the throttle never applies to a car
-that's actually driving, so trip accuracy doesn't depend on it. Calling `/api/sync` more often than that
-just drives the decision more often; it never reads more often than the
-setting allows. Raise `SYNC_POLL_INTERVAL_MIN` (e.g. to 5) if you'd rather
-trade off some timeliness for fewer Tesla API calls and a car that falls
-asleep on its own a little sooner — a `vehicle_data` read is itself an
-activity signal that resets Tesla's own sleep countdown, which is exactly
-what this setting trades off. See `SYNC_POLL_INTERVAL_MIN` / `FAST_POLL_WINDOW_MIN`
-in `app/config.py` / `app/api/routes.py` for the exact logic.
+**A check does not force a read.** The app never reads a sleeping car, and an
+awake one at most once every `SYNC_POLL_INTERVAL_MIN` (2 minutes by default;
+`CHARGE_POLL_INTERVAL_MIN` while a charge is open).
 
 **Very short moves** (under `DRIVE_MIN_KM`, 0.1 km by default) are filtered
 out as odometer/GPS jitter rather than logged as a trip. Raise it (e.g. `0.5`)
@@ -749,76 +531,69 @@ if you'd rather not see tiny phantom drives from a car nudged while parked or
 a multi-point turn; lower it if even 0.1 km is still filtering out real
 moves you want caught.
 
-### Using the GitHub Actions schedule instead
-
-If you'd rather not sign up for another service, add the `RENDER_URL` /
-`SYNC_KEY` repository secrets (Settings → Secrets and variables → Actions);
-`.github/workflows/sync-car.yml` is already scheduled and starts working. It
-will work, just with the delay/reliability caveat above.
-
 ---
 
-## Deploying on every push (Render deploy hook)
+## Updates
 
-Render can watch the repo and rebuild on its own, and usually does. When it
-stops, it stops *silently* — the push lands on GitHub, nothing builds, and
-neither side reports an error. The usual causes are Auto-Deploy having been
-switched off in the service's Build & Deploy settings, Render's GitHub App
-losing access to the repo, or the free plan's monthly build allowance running
-out.
+The server looks for a new version on `main` every night (about 3:30 to 4:30 am
+Malaysia time), saves the database, builds the app and starts it. If the new
+version does not answer, it goes back to the one before. To do it now:
 
-`.github/workflows/deploy-render.yml` removes that uncertainty by calling the
-service's **Deploy Hook** itself. It runs by hand only since December 2026 (one-server
-installs fetch new versions themselves); put `push: branches: [main]` back under its
-`on:` to run it on every push. To enable it, add one
-repository secret (Settings → Secrets and variables → Actions → New repository
-secret):
+```bash
+sudo ev update
+```
 
-| Secret | Where to get it |
-| --- | --- |
-| `RENDER_DEPLOY_HOOK_URL` | Render → your service → Settings → **Deploy Hook** |
+or, for a server made with the setup line, paste that line in Google Cloud Shell
+with `update` at the end. The app
+answers 502 for a few minutes while it restarts. The dashboard's footer shows the
+version that is running.
 
-That URL carries its own key, so treat it like a password — anyone with it can
-trigger a deploy. The workflow only ever reads it from the secret and prints
-the HTTP status, never the URL.
+The nightly update changes the app only. New versions of the server's own scripts
+(`ev`, the bridge, the car's settings) arrive when the setup line is pasted again.
 
-Notes:
+## Optional settings
 
-- **Without the secret the job does nothing and passes**, so it's safe in a
-  fork or before you've set it up.
-- **Leave Render's own auto-deploy on as well if you like.** A hook for a
-  commit Render already built is a no-op, and the redundancy is the point.
-- A failure now shows up **in the Actions tab against the commit that caused
-  it**, instead of as a dashboard that quietly never updates. A rejected hook
-  (4xx — revoked or wrong service) fails immediately rather than retrying;
-  only connection errors and 5xx are retried.
-- The **Run workflow** button on the Actions tab redeploys the current commit
-  without needing a code change.
+`sudo ev set NAME=value` changes the common ones (prices, currency, rated Wh/km,
+Google keys, Telegram) and restarts the app. For any other setting named below,
+add the line on the server and start the app with it:
 
-> Not sure whether a deploy landed? The dashboard footer shows the deployed
-> commit hash — Render sets `RENDER_GIT_COMMIT` at build time, so it reflects
-> what is actually running, not what is on GitHub.
+```bash
+echo 'EVENT_WEBHOOK_URL=https://...' | sudo tee -a /etc/ev-analyzer/extra.env /etc/ev-analyzer/app.env >/dev/null
+sudo ev install
+```
+
+`extra.env` keeps it when the setup line is run again. Elsewhere, put the same line
+in `.env`.
+
+### Running something on a schedule
+
+The jobs below are optional and are not scheduled for you. Add the ones you want
+with `sudo crontab -e` on the server (times are UTC):
+
+```cron
+0 1 * * * curl -fsS -o /dev/null -H "x-sync-key: $(cat /etc/ev-analyzer/sync.key)" http://127.0.0.1:8000/api/alerts/check
+0 2 1 * * curl -fsS -o /dev/null -H "x-sync-key: $(cat /etc/ev-analyzer/sync.key)" http://127.0.0.1:8000/api/reports/monthly
+0 3 * * 0 curl -fsS -o /dev/null -H "x-sync-key: $(cat /etc/ev-analyzer/sync.key)" http://127.0.0.1:8000/api/backup
+```
 
 ---
 
 ## Automated backups
 
-`GET /api/backup` builds a full-history export (the same ZIP as **⬇ Export
-CSV**) and POSTs it to a webhook you configure — a safety net for your
-free-tier database, without setting up an SMTP server.
+The server saves the database every night, and before every update, to
+`/var/lib/ev-analyzer/backups`, and keeps the last seven. `sudo ev backup` makes
+one now. Those copies are on the same disk; for one somewhere else, use
+**⬇ Export CSV** in the app now and then, or have the export sent:
 
-1. Set `BACKUP_WEBHOOK_URL` in Render's environment variables to wherever you
-   want the ZIP delivered: your own small receiving endpoint, a cloud-storage
-   presigned upload URL (S3, Cloudflare R2, Backblaze B2), or a relay service
-   (e.g. [Pipedream](https://pipedream.com) or [Make](https://www.make.com))
-   that forwards it to email.
-2. Add a **second** cron job pointed at:
-   ```
-   https://<your-app>.onrender.com/api/backup?key=<SYNC_KEY>
-   ```
-   on whatever schedule you want a backup — daily or weekly is plenty; unlike
-   `/api/sync`, there's no reason to call this often. It reuses the same
-   `SYNC_KEY` as the sync cron job.
+`GET /api/backup` builds the same ZIP as **⬇ Export CSV** and POSTs it to a
+webhook you configure.
+
+1. Set `BACKUP_WEBHOOK_URL` ([how](#optional-settings)) to where the ZIP should
+   go: your own small receiving endpoint, a presigned upload URL (S3, Cloudflare
+   R2, Backblaze B2), or a relay service (e.g. [Pipedream](https://pipedream.com)
+   or [Make](https://www.make.com)) that forwards it to email.
+2. [Schedule](#running-something-on-a-schedule) `/api/backup`. Daily or weekly is
+   plenty.
 3. Without `BACKUP_WEBHOOK_URL` set, the endpoint returns a 400 explaining
    that — it never silently no-ops.
 
@@ -832,16 +607,11 @@ uploads, so those need a small relay in between rather than the URL directly.
 ## Scheduled reports
 
 `GET /api/reports/monthly` POSTs a driving/charging/efficiency summary — as
-JSON — to a webhook, on whatever schedule you point a cron job at it.
+JSON — to a webhook, on whatever schedule you give it.
 
-1. Set `REPORT_WEBHOOK_URL` in Render's environment variables.
-2. Add a **third** cron job pointed at:
-   ```
-   https://<your-app>.onrender.com/api/reports/monthly?key=<SYNC_KEY>
-   ```
-   monthly (or whatever cadence you'd like a report at — the endpoint itself
-   doesn't track a period, it just summarises the last `?days=N` days,
-   default 30). Reuses the same `SYNC_KEY` as the sync and backup cron jobs.
+1. Set `REPORT_WEBHOOK_URL` ([how](#optional-settings)).
+2. [Schedule](#running-something-on-a-schedule) `/api/reports/monthly`. It doesn't
+   track a period; it summarises the last `?days=N` days, default 30.
 3. Without `REPORT_WEBHOOK_URL` set, the endpoint returns a 400 explaining
    that — it never silently no-ops.
 
@@ -859,14 +629,7 @@ wants to parse it instead.
 previous period, the battery projected to lose range faster than typical, a
 service due/overdue, or an unusually large standby drain while parked. It
 reuses the same web-push subscriptions and event webhook as everything else,
-so no extra setup beyond a cron job (same GET-friendly style as the others —
-you can even paste the URL into a browser to test it):
-
-```
-https://<your-app>.onrender.com/api/alerts/check?key=<SYNC_KEY>
-```
-
-Point a **daily** cron at it (same `SYNC_KEY` as the others). It de-duplicates
+so all it needs is a daily [schedule](#running-something-on-a-schedule). It de-duplicates
 internally — a standing condition is re-sent only when it changes meaningfully
 or after a ~7-day cooldown — so running it more often than daily is harmless,
 it just won't nag. With neither VAPID push keys nor `EVENT_WEBHOOK_URL`
@@ -900,11 +663,12 @@ through the PWA you already installed.
 
 1. Generate a keypair:
    ```bash
-   python run.py push-keys
+   sudo docker exec ev-app python run.py push-keys   # on the server
+   python run.py push-keys                           # anywhere else
    ```
    Paste the three printed lines (`VAPID_PRIVATE_KEY_PEM`,
-   `VAPID_PUBLIC_KEY_PEM`, `VAPID_SUBJECT_EMAIL`) into Render's environment
-   variables (or `.env` for self-hosting). The subject email is a contact
+   `VAPID_PUBLIC_KEY_PEM`, `VAPID_SUBJECT_EMAIL`) into your
+   [settings](#optional-settings). The subject email is a contact
    address a push service could use if a subscription misbehaves — it's
    never emailed to you and doesn't need to be a real inbox you check.
 2. Optionally set `LOW_SOC_NOTIFY_PCT` (e.g. `20`) to also get a one-time
@@ -916,9 +680,8 @@ through the PWA you already installed.
    sync poll sees it draining in near-real-time — so you get a prompt "turn it
    off if the car's somewhere safe" nudge once Sentry has cost this many
    percentage points since the car parked, once per parked episode (re-armed
-   when the car drives off or Sentry goes off). Needs a reasonably frequent
-   sync cron to be timely.
-4. Redeploy, open the dashboard, and tap **🔔 Enable notifications** at the
+   when the car drives off or Sentry goes off).
+4. Restart the app, open the dashboard, and tap **🔔 Enable notifications** at the
    bottom of the page (only appears once VAPID keys are configured). Your
    browser will ask for notification permission once. A **✉️ Send test** button
    next to it fires a test notification so you can confirm delivery.
@@ -945,13 +708,12 @@ Nominatim — free, no API key, no setup. Its POI/business coverage is sparser
 in some regions than Google's, though, so a drive to a specific shop or
 restaurant can come back named after the street instead.
 
-To use Google's Geocoding API instead, set `GOOGLE_MAPS_API_KEY` in Render's
-environment variables:
+To use Google's Geocoding API instead:
 
 1. [console.cloud.google.com](https://console.cloud.google.com) → create/select
    a project → **APIs & Services → Library** → enable **Geocoding API**.
 2. **APIs & Services → Credentials → Create credentials → API key.**
-3. Set `GOOGLE_MAPS_API_KEY` in Render to that key, and redeploy.
+3. On the server: `sudo ev set GOOGLE_MAPS_API_KEY=<the key>`.
 
 Google is tried first once the key is set; Nominatim is still the automatic
 fallback for any lookup that fails (bad key, exhausted quota, no result), so
@@ -1042,8 +804,7 @@ browser's local storage (use **Use demo data** in the import dialog to clear it)
 
 1. Open the dashboard in **Safari** on your iPhone/iPad:
    - the live demo — **https://chuahph.github.io/EV-Analyzer/**, or
-   - your self-hosted app — `http://<your-computer-ip>:8000` (phone on the same
-     Wi-Fi; start it with `python run.py serve`).
+   - your own app — `https://<your-domain>`.
 2. Tap the **Share** button (the square with an ↑ arrow).
 3. Choose **Add to Home Screen**, then **Add**.
 4. Launch it from the new **⚡ EV Analyzer** icon — it opens like a native app.
@@ -1093,9 +854,8 @@ app/
                     journey's boundaries and energy are actually decided.
   api/routes.py     REST endpoints, promotion, the telemetry ingest
   state.py          Runtime state in the settings table (shadows, staged
-                    trips, tick history) — Render's disk is ephemeral, so
-                    anything that must survive a deploy lives in the
-                    database (SQLite on one server, else Postgres)
+                    trips, tick history). The container is rebuilt on every
+                    update, so what must survive one is in the database
   models.py         Vehicle / Drive / Charge / BatteryReading / Place / ...
   database.py       Engine, session, additive boot migrations
   config.py         Settings (.env)          tesla_client.py  Fleet API client
@@ -1109,10 +869,10 @@ app/
   analysis/
     driving.py  charging.py  efficiency.py  battery.py  service.py
     narrative.py  recommendations.py  __init__.py (stats helpers)
-  one_server.py     The /setup checklist      move_out.py  Render -> one server
+  one_server.py     The /setup checklist      move_out.py  An old install's settings
 scripts/setup/
   cloud.sh server.sh  Make the server, install everything on it
-  ev  move.sh         Its upkeep, and the move from Render
+  ev  move.sh         Its upkeep, and moving an older install
 scripts/telemetry/
   01-vm-setup.sh    Stand up the receiver on a fresh Ubuntu box
   02-configure-vehicle.sh  Sign and send the field config to the car
@@ -1122,7 +882,7 @@ scripts/telemetry/
                     The app serves all three itself (/vm, /car and
                     /scripts/telemetry/bridge.py), from the code it runs, so
                     a relay is only ever built from your own fork.
-tests/              pytest suite (780 tests)
+tests/              pytest suite (782 tests)
 ```
 
 ## Tests
