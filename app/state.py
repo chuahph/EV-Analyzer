@@ -261,6 +261,8 @@ CHARGER_PROFILE_KEY = "charger_profile_home"  # JSON {name, kind, rate|null}: th
 # rate feed to auto-refresh from, so this is a manual-review reminder
 # instead: the Rates page shows it and links to TNB's official tariff page.
 APP_SETTINGS_KEY = "app_settings"  # JSON of the settings typed in the app (app/app_settings.py)
+CAR_EXTRAS_KEY = "car_extras"  # per car, JSON {v: {field: [value, ts]}, cells, flags} (app/car_extras.py)
+TELEMETRY_USAGE_KEY = "telemetry_usage"  # JSON {month, n, from, told}: readings the car sent this month, what Tesla bills by
 GOOGLE_MAP_KEY = "google_map"  # JSON {key, map_id} typed in the app; used before GOOGLE_MAPS_KEY / GOOGLE_MAPS_MAP_ID
 PRICE_UPDATED_AT_KEY = "price_updated_at"
 BAD_ROUTES_KEY = "telemetry_bad_routes"  # JSON list (newest last, at most 5): navigation routes the app could not read, as the car sent them, kept so the format can be worked out after the drive

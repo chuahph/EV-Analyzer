@@ -514,6 +514,20 @@ case "$*" in *setup/status*) echo '{"driving":false,"linked":true,"paired":true}
     assert json.loads((tmp_path / "data/connect.json").read_text())["state"] == "sent"
 
 
+def test_the_extra_readings_switch_reaches_the_list_for_the_car(tmp_path):
+    run = _box(tmp_path)
+    (tmp_path / "bin/curl").write_text("""#!/bin/bash
+case "$*" in *setup/status*) echo '{"driving":false,"linked":true,"paired":true}';; esac
+""")
+    (tmp_path / "lib/02-configure-vehicle.sh").write_text(f"echo $TELEMETRY_EXTRAS >> {tmp_path}/sent\n")
+    run("connect")
+    (tmp_path / "data/extras.off").write_text("off")
+    run("connect")                                         # nothing asked: nothing sent
+    (tmp_path / "data/connect.request").write_text("1")
+    run("connect")
+    assert (tmp_path / "sent").read_text().split() == ["1", "0"]
+
+
 def test_new_telemetry_waits_while_the_car_is_driven(tmp_path):
     run = _box(tmp_path, "before")
     (tmp_path / "src/scripts/telemetry/02-configure-vehicle.sh").write_text("echo new\n")

@@ -22,7 +22,7 @@ _TEXT = {
                            "That does not look like a bot token. It is a number, a colon, then letters."),
     "telegram_chat_id": (re.compile(r"-?\d{3,20}"), "That does not look like a chat number."),
 }
-_PCT = {"low_soc_notify_pct": 90.0, "sentry_drain_notify_pct": 50.0}
+_PCT = {"low_soc_notify_pct": 90.0, "sentry_drain_notify_pct": 50.0, "charge_soon_min": 60.0}
 FIELDS = (*_TEXT, *_PCT)
 
 

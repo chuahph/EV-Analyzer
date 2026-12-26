@@ -178,6 +178,32 @@ def setup_connect() -> JSONResponse:
     return JSONResponse({"ok": True})
 
 
+def extras_on() -> bool | None:
+    """Whether the car is asked for the extra readings (app/car_extras.py).
+    None where this server cannot switch them."""
+    told = _told("update.json") if enabled() else {}
+    if not told or tools_new(told):
+        return None
+    return not (_state_dir() / "extras.off").exists()
+
+
+@router.post("/api/settings/extras")
+def extras_switch(on: bool, session: Session = Depends(get_session)) -> JSONResponse:
+    """Ask the car for the extra readings, or stop. The box sends it the new
+    list within a minute (ev connect); trips and Live are not affected."""
+    if extras_on() is None:
+        return JSONResponse({"detail": "Tap Update now on the first page first."}, status_code=409)
+    if driving(session):
+        return JSONResponse({"detail": "The car is being driven. Try again once it is parked."}, status_code=409)
+    off = _state_dir() / "extras.off"
+    try:
+        off.unlink(missing_ok=True) if on else off.write_text("off")
+        (_state_dir() / "connect.request").write_text(str(int(time.time())))
+    except OSError:
+        return JSONResponse({"detail": "Not saved. Try again."}, status_code=500)
+    return JSONResponse({"extras": on})
+
+
 _SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 _TOOLS = ("setup/ev", "telemetry/02-configure-vehicle.sh", "telemetry/bridge.py")
 

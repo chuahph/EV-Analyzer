@@ -390,8 +390,14 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
       </p>
       <p class="guide-tip">
         🔔 <strong>Alerts on Telegram:</strong> tap <strong>⚙️ Settings</strong> at the bottom of the
-        dashboard. It takes about 3 minutes, and ends with a test message. The low battery and Sentry
-        limits are there too.
+        dashboard. It takes about 3 minutes, and ends with a test message. The low battery, Sentry and
+        nearly charged limits are there too.
+      </p>
+      <p class="guide-tip">
+        🚗 <strong>Car Health</strong> on the dashboard shows tyre pressure, when charging ends, how even the
+        battery cells are, battery heat, braking energy and the car's software. A part your car does not
+        send is left out. <strong>⚙️ Settings</strong> shows about how much data the car sent this month, and
+        can turn these extras off.
       </p>
       <p class="guide-tip">
         🔧 <strong>Only if the app will not open at all:</strong> in Google Cloud open <strong>Compute Engine → VM
@@ -650,6 +656,10 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
         <!-- Monthly projected-full-range trend; shown once 2+ months exist. -->
         <canvas id="battTrendChart" class="batt-trend" style="display:none"></canvas>
       </div>
+      <div class="card" id="health-card" style="display:none">
+        <h2>🚗 Car Health</h2>
+        <div id="health-body"></div>
+      </div>
       <div class="card" id="narrative-card" style="display:none">
         <h2>📝 Your Month, In Words</h2>
         <p id="narrative-body" class="narrative-body"></p>
@@ -900,8 +910,18 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
           <input type="number" id="set-soc" inputmode="numeric" min="0" max="90" step="1"></label>
         <label class="field">Sentry has used this % since parking (0 = off)
           <input type="number" id="set-sentry" inputmode="numeric" min="0" max="50" step="1"></label>
+        <label class="field">Minutes before charging is done (0 = off, never 11 pm to 7 am)
+          <input type="number" id="set-soon" inputmode="numeric" min="0" max="60" step="1"></label>
         <div class="modal-actions"><button type="submit" class="btn btn-accent">Save</button></div>
       </form>
+
+      <h3 class="set-h">Data from the car</h3>
+      <p id="set-usage" class="modal-sub"></p>
+      <div id="set-extras" class="hidden">
+        <p class="modal-sub"><strong>Extra car data</strong> fills the Car Health card: tyre warnings, charging finish time,
+          cell balance, software, braking energy and battery heat. Trips and Live do not need it.</p>
+        <div class="modal-actions"><button type="button" class="btn" id="extras-btn"></button></div>
+      </div>
     </div>
   </div>
 

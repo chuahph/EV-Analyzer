@@ -76,7 +76,9 @@ connect() {
   [ "$(jq -r .paired <<<"$st")" != false ] || return 0
   note sending "Telling the car where to send its trips"
   local log=/var/log/ev-connect.log n
-  if TELEMETRY_FORCE=1 bash "$LIB/02-configure-vehicle.sh" >"$log" 2>&1; then
+  # Turned off in the app's Settings: the car is asked for less.
+  local extras=1; [ ! -f "$DATA/extras.off" ] || extras=0
+  if TELEMETRY_FORCE=1 TELEMETRY_EXTRAS=$extras bash "$LIB/02-configure-vehicle.sh" >"$log" 2>&1; then
     date +%s > "$done_f"; rm -f "$next_f" "$tries_f"
     note sent "Tesla has the settings. The car takes them when it next wakes."
     return 0

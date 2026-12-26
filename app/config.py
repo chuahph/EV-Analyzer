@@ -220,6 +220,9 @@ class Settings(BaseSettings):
     vapid_subject_email: str = "admin@example.com"
     # Notify when SoC drops to/below this on a synced reading. 0 = disabled.
     low_soc_notify_pct: float = 0.0
+    # Say so this many minutes before the car expects to be charged to its
+    # limit, except from 11 pm to 7 am. 0 = disabled.
+    charge_soon_min: float = 10.0
     # Notify when Sentry Mode has drained at least this much (percentage points)
     # since the car parked — a live heads-up while it's happening, since Sentry
     # keeps the car online and therefore visible to the sync poll. Fires once

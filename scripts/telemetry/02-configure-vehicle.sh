@@ -304,6 +304,25 @@ if [ "${TELEMETRY_V3:-0}" = "1" ]; then
   say "Level 3: four windows, paired-key count, charge port door, driver seat belt, pack power and brake pedal (live page)"
 fi
 
+# Slow readings for the Car health card (app/car_extras.py): the tyre warnings,
+# when charging ends, how even the cells are, the car's software, braking energy
+# and the pack's highest temperature. They change slowly, so they add little to
+# what Tesla bills by. TELEMETRY_EXTRAS=0 (the switch in the app's Settings)
+# leaves them out; no trip or charge reads them.
+if [ "${TELEMETRY_EXTRAS:-1}" != 0 ]; then
+  EXTRA_FIELDS="${EXTRA_FIELDS:+$EXTRA_FIELDS,
+}      \"TpmsSoftWarnings\":           {\"interval_seconds\": 300},
+      \"TpmsHardWarnings\":           {\"interval_seconds\": 60},
+      \"TimeToFullCharge\":           {\"interval_seconds\": 60},
+      \"BrickVoltageMax\":            {\"interval_seconds\": 300},
+      \"BrickVoltageMin\":            {\"interval_seconds\": 300},
+      \"Version\":                    {\"interval_seconds\": 3600},
+      \"SoftwareUpdateVersion\":      {\"interval_seconds\": 3600},
+      \"LifetimeEnergyGainedRegen\":  {\"interval_seconds\": 600},
+      \"ModuleTempMax\":              {\"interval_seconds\": 300}"
+  say "Extra readings: tyre warnings, charging finish, cell balance, software, regen, battery heat"
+fi
+
 # Belt and braces behind the level file, because the level file is local state
 # and local state goes missing — a rebuilt VM, a restored image, a first run on
 # a car configured from somewhere else. This asks the APP which fields the car

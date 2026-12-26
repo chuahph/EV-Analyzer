@@ -5,7 +5,7 @@ from sqlalchemy import delete, update
 
 from . import pricing_prefs, state
 from .config import get_settings
-from .models import (ArrivalTailSample, BatteryReading, Charge, Drive, ParkPhoto,
+from .models import (ArrivalTailSample, BatteryReading, CarDay, Charge, Drive, ParkPhoto,
                      SecurityEvent, ServiceRecord, Vehicle)
 
 # Every table keyed by vehicle_id, cleared before the cars they belong to. One
@@ -13,7 +13,7 @@ from .models import (ArrivalTailSample, BatteryReading, Charge, Drive, ParkPhoto
 # last two, which Postgres refuses (a row still points at the car), so linking
 # a real car on a fresh install failed while the demo still held them.
 CAR_TABLES = (Drive, Charge, BatteryReading, ServiceRecord, SecurityEvent, ArrivalTailSample,
-              ParkPhoto)
+              ParkPhoto, CarDay)
 
 
 def _wipe(session) -> None:

@@ -173,9 +173,14 @@ def send(records: list) -> None:
         spool(records)
 
 
+# How many readings the car has sent since the last post that got through: what
+# Tesla bills by. The app adds them up for its Settings page.
+_readings = 0
+
+
 def post(records: list) -> bool:
     """POST one batch, retrying briefly. False means it did not get through."""
-    global _down_until
+    global _down_until, _readings
     if not records or not APP_URL:
         return True
     if time.monotonic() < _down_until:
@@ -184,10 +189,12 @@ def post(records: list) -> bool:
     params = {"key": SYNC_KEY} if SYNC_KEY else {}
     for attempt in range(1, POST_RETRIES + 1):
         try:
+            counted = _readings
             resp = requests.post(
-                url, params=params, json={"records": records}, timeout=POST_TIMEOUT
+                url, params=params, json={"records": records, "signals": counted}, timeout=POST_TIMEOUT
             )
             if resp.status_code < 300:
+                _readings -= counted
                 LOG.info("posted %d record(s)", len(records))
                 return True
             # 4xx will not fix itself on retry — a wrong key or a missing
@@ -367,6 +374,7 @@ def _for_db(record: dict):
 
 
 def main() -> int:
+    global _readings
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
@@ -401,6 +409,7 @@ def main() -> int:
         if sock in events:
             record = parse(sock.recv_multipart())
             if record is not None:
+                _readings += len(record["data"]) if isinstance(record.get("data"), list) else 0
                 if live["event"] is not None and not record.get("isResend") \
                         and _keys(record) & LIVE_FIELDS:
                     live["pending"].append(record)

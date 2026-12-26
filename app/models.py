@@ -1,9 +1,10 @@
 """SQLAlchemy ORM models for vehicles, drives and charging sessions."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, event
+from sqlalchemy import (Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text,
+                        UniqueConstraint, event)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -670,6 +671,29 @@ class TraceChunk(Base):
     t0: Mapped[float] = mapped_column(Float, index=True)
     t1: Mapped[float] = mapped_column(Float, index=True)
     data: Mapped[str] = mapped_column(Text)
+
+
+class CarDay(Base):
+    """One row a day of the car's slow readings (app/car_extras.py). Shown on
+    the Car health card and read by nothing that works out a trip."""
+
+    __tablename__ = "car_days"
+    __table_args__ = (UniqueConstraint("vehicle_id", "day", name="uq_car_day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    day: Mapped[date] = mapped_column(Date)
+    # Lowest of the day, in bar.
+    tyre_fl: Mapped[float | None] = mapped_column(Float, nullable=True)
+    tyre_fr: Mapped[float | None] = mapped_column(Float, nullable=True)
+    tyre_rl: Mapped[float | None] = mapped_column(Float, nullable=True)
+    tyre_rr: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Highest less lowest cell while parked, the day's middle value, in mV.
+    cell_mv: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cell_soc: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pack_max_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    regen_kwh: Mapped[float | None] = mapped_column(Float, nullable=True)   # the car's lifetime counter
+    software: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 
 class ParkPhoto(Base):

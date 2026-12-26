@@ -8220,20 +8220,28 @@ def push_test(session: Session = Depends(get_session)):
     return {"sent": sent, "channels_configured": channels}
 
 
-def _settings_shown() -> dict:
-    s = get_settings()
+def _settings_shown(session: Session) -> dict:
+    from .. import car_extras, one_server
+
+    s, used = get_settings(), car_extras.usage(session)
+    n = used.get("n", 0) + _readings["n"]
     token = s.telegram_bot_token.strip()
     return {"telegram": {"token_ends": token[-4:], "chat_id": s.telegram_chat_id.strip(),
                          "on": bool(token and s.telegram_chat_id.strip())},
             "low_soc_notify_pct": s.low_soc_notify_pct,
             "sentry_drain_notify_pct": s.sentry_drain_notify_pct,
+            "charge_soon_min": s.charge_soon_min,
+            # Switching needs the server's own tools: absent where it cannot.
+            "extras": one_server.extras_on(),
+            "usage": {"readings": n, "usd": round(n / car_extras.READINGS_PER_USD, 2), "since": used.get("from"),
+                      "free_usd": car_extras.FREE_USD} if n else None,
             "push": notifications.enabled()}
 
 
 @router.get("/settings")
-def settings_shown() -> dict:
+def settings_shown(session: Session = Depends(get_session)) -> dict:
     """What the Settings form shows. Of the Telegram token, only its end."""
-    return _settings_shown()
+    return _settings_shown(session)
 
 
 @router.post("/settings")
@@ -8245,13 +8253,13 @@ def settings_save(payload: dict = Body(...), session: Session = Depends(get_sess
         app_settings.save(session, payload)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    return _settings_shown()
+    return _settings_shown(session)
 
 
 @router.post("/settings/telegram-test")
-def settings_telegram_test() -> dict:
+def settings_telegram_test(session: Session = Depends(get_session)) -> dict:
     """Send one message to Telegram alone, and say whether Telegram took it."""
-    if not _settings_shown()["telegram"]["on"]:
+    if not _settings_shown(session)["telegram"]["on"]:
         raise HTTPException(400, "Telegram is not set up yet.")
     if not notifications.send_telegram("EV Analyzer", "Test message: your alerts reach Telegram. 🎉"):
         raise HTTPException(502, "Telegram did not take the message. Open your bot in Telegram, tap Start, and try again.")
@@ -15248,7 +15256,72 @@ def telemetry_ingest(
 ):
     """See _telemetry_ingest; serialised against _settle_shadows."""
     with _SHADOW_LOCK:
-        return _telemetry_ingest(payload, session)
+        out = _telemetry_ingest(payload, session)
+    _take_extras(payload)
+    return out
+
+
+_readings = {"n": 0, "at": 0.0}           # counted since last written, and when
+_extras_charging: dict[str, bool] = {}    # vin -> charging, as last seen here
+
+
+def _take_extras(payload: dict) -> None:
+    """The slow readings of a batch (app/car_extras.py). In a session of its
+    own and after the batch is saved: nothing here can cost the car's data."""
+    import logging
+
+    from .. import car_extras
+    from ..database import SessionLocal
+
+    try:
+        by_vin: dict[str, list] = {}
+        for r in payload.get("records") or []:
+            if not isinstance(r, dict) or not isinstance(r.get("vin"), str) or not isinstance(r.get("data"), list):
+                continue
+            ts = _telemetry_ts(r.get("createdAt") or r.get("created_at"))
+            fields = {e["key"]: _telemetry_value(e) for e in r["data"]
+                      if isinstance(e, dict) and e.get("key") in car_extras.FIELDS | {"DetailedChargeState"}}
+            if ts and fields:
+                by_vin.setdefault(r["vin"], []).append({"ts": ts, "fields": fields})
+        vins = set(by_vin) | {v for v, on in _extras_charging.items() if on}
+        n = payload.get("signals")
+        if isinstance(n, int) and not isinstance(n, bool) and 0 < n < 1_000_000:
+            _readings["n"] += n
+        counted = _readings["n"] and time.time() - _readings["at"] >= 60.0
+        if not vins and not counted:
+            return
+        with SessionLocal() as s:
+            def tell(title: str, body: str, tag: str) -> None:
+                notifications.notify(s, title, body, tag)
+
+            if counted:
+                car_extras.count(s, _readings["n"], tell)
+                _readings.update(n=0, at=time.time())
+                s.commit()
+            latest = _json_mod.loads(state.get(s, state.TELEMETRY_LATEST_KEY) or "{}") or {}
+            for vin in vins:
+                vehicle = s.scalars(select(Vehicle).where(Vehicle.vin == vin)).first()
+                car = latest.get(vin)
+                if vehicle is None or not isinstance(car, dict):
+                    continue
+                snap = sync_mod.snapshot_from_telemetry(car, time.time())
+                charging = bool(snap.get("charging"))
+                _extras_charging[vin] = charging
+                car_extras.take(s, vehicle, vin, by_vin.get(vin, []), parked=not sync_mod.is_driving(snap),
+                                charging=charging, soc=snap.get("battery_level"),
+                                soon_min=get_settings().charge_soon_min, notify=tell)
+            s.commit()
+    except Exception:  # noqa: BLE001 — a missing extra, never a lost batch
+        logging.getLogger(__name__).exception("car extras failed")
+
+
+@router.get("/car-extras")
+def car_extras_show(session: Session = Depends(get_session)) -> dict:
+    """The Car health card: tyres, cells, software, regen, battery heat."""
+    from .. import car_extras
+
+    vehicle = _first_vehicle(session)
+    return car_extras.show(session, vehicle)
 
 
 def _telemetry_ingest(payload: dict, session: Session):

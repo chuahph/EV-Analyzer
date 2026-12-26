@@ -126,6 +126,13 @@ the box; if the last part fails, the receiver is put back. To go back later:
   distance would have cost in an equivalent petrol car, vs. what it actually
   cost to charge. Hidden until both are configured.
 
+**🚗 Car Health** — tyre pressure (Tesla's own warnings, and one tyre losing air
+against the other three), when charging ends, how even the battery cells are at
+rest, battery heat, braking energy and the car's software with Wh/km before and
+after a change. Kept in a table of its own (`app/car_extras.py`); no trip, energy
+or cost figure reads it. **⚙️ Settings** estimates the month's readings, which is
+what Tesla bills by, and can stop asking the car for these.
+
 **Recommendations engine**
 Turns the analysis into actionable advice with estimated savings, e.g.:
 - "37% of charges go to 100%" → set the daily limit to 80–90%.
@@ -895,7 +902,7 @@ scripts/telemetry/
                     The app serves all three itself (/vm, /car and
                     /scripts/telemetry/bridge.py), from the code it runs, so
                     a relay is only ever built from your own fork.
-tests/              pytest suite (802 tests)
+tests/              pytest suite (815 tests)
 ```
 
 ## Tests

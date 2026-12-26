@@ -5591,6 +5591,7 @@ function loadWhy(e) {
   return e && e.status ? `The server is not ready (${e.status})` : "Could not load";
 }
 async function load() {
+  loadHealth();
   const seq = ++loadSeq;
   lastLoadAt = Date.now();
   const rawRange = document.getElementById("range").value;
@@ -9385,6 +9386,12 @@ function setShow(d) {
   setEl("tg-off").classList.toggle("hidden", !t.token_ends);
   setEl("set-soc").value = d.low_soc_notify_pct;
   setEl("set-sentry").value = d.sentry_drain_notify_pct;
+  setEl("set-soon").value = d.charge_soon_min;
+  const u = d.usage;
+  setEl("set-usage").textContent = u ? `This month${u.since && !u.since.endsWith("-01") ? ` (counted since ${fmtDay(u.since)})` : ""}: ${Math.round(u.readings).toLocaleString("en")} readings, about US$${u.usd.toFixed(2)}. Tesla takes US$${u.free_usd} off each month. An estimate; the bill is at developer.tesla.com.` : "Readings are counted from the next drive on.";
+  setEl("set-extras").classList.toggle("hidden", d.extras == null);
+  setEl("extras-btn").textContent = d.extras ? "Turn off extra data" : "Turn on extra data";
+  setEl("extras-btn").dataset.on = d.extras ? "1" : "";
 }
 // One thing at a time, the button off meanwhile, and what went wrong in words.
 async function setDo(btn, busy, fn) {
@@ -9422,10 +9429,19 @@ if (!STATIC_MODE) {
     if (!confirm("Stop sending alerts to Telegram?")) return;
     setDo(e.currentTarget, "Saving…", async () => { setShow(await setCall("/settings", { telegram_bot_token: "", telegram_chat_id: "" })); return "Telegram alerts are off."; });
   });
+  setEl("extras-btn").addEventListener("click", (e) => {
+    const on = !e.currentTarget.dataset.on;
+    if (!on && !confirm("Stop asking the car for the extra data? Your trips, Live and past figures stay.")) return;
+    setDo(e.currentTarget, "Saving…", async () => {
+      await setCall(`/settings/extras?on=${on}`, {});
+      setShow(await setCall("/settings"));
+      return on ? "On. The car starts sending it when it is next awake." : "Off. The car stops sending it when it is next awake.";
+    });
+  });
   setEl("levels-form").addEventListener("submit", (e) => {
     e.preventDefault();
     setDo(e.submitter || e.target.querySelector("[type=submit]"), "Saving…", async () => {
-      setShow(await setCall("/settings", { low_soc_notify_pct: setEl("set-soc").value, sentry_drain_notify_pct: setEl("set-sentry").value }));
+      setShow(await setCall("/settings", { low_soc_notify_pct: setEl("set-soc").value, sentry_drain_notify_pct: setEl("set-sentry").value, charge_soon_min: setEl("set-soon").value }));
       return "Saved.";
     });
   });
@@ -9885,7 +9901,41 @@ function relTime(ts) {
 // page never pings Tesla itself. A manual Sync (below) overwrites this with
 // a fresher line once its own check completes — or, if that fails, falls
 // back to re-showing this cached copy rather than losing it to a bare error.
-let lastStatusCache = null;
+let lastStatusCache = null, chargeEta = 0;
+// Car Health: only what the car has sent (app/car_extras.py).
+const fmtDay = (iso) => { const d = new Date(iso + "T00:00:00"); return isNaN(d) ? iso : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }); };
+const hEsc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmtClock = (ts) => new Date(ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+function healthRow(name, value, note, tone) {
+  return `<div class="hl-row${tone ? " " + tone : ""}"><span class="hl-name">${name}</span><strong>${value}</strong>${note ? `<span class="hl-note">${note}</span>` : ""}</div>`;
+}
+function renderHealth(h) {
+  const card = document.getElementById("health-card"), out = [];
+  chargeEta = h.charge ? h.charge.eta : 0;
+  if (h.charge) out.push(healthRow("Charging", `Done at ${fmtClock(h.charge.eta)}`, h.charge.minutes ? `in about ${h.charge.minutes >= 60 ? Math.floor(h.charge.minutes / 60) + " h " : ""}${h.charge.minutes % 60} min` : "any moment"));
+  if (h.tyres) {
+    const e = h.tyres.each, cell = (k, n) => { const t = e[k]; if (!t) return `<div class="hl-tyre"><span>${n}</span><b>—</b></div>`;
+      const why = t.warning || (t.lost_bar ? `lost ${t.lost_bar.toFixed(2)} bar` : ""); return `<div class="hl-tyre${why ? " warn" : ""}"><span>${n}</span><b>${t.bar.toFixed(2)}</b><small>${t.psi} psi${why ? " · " + why : ""}</small></div>`; };
+    out.push(`<div class="hl-row"><span class="hl-name">Tyres, bar</span><span class="hl-note">as of ${relTime(h.tyres.at)}</span></div><div class="hl-tyres">${cell("fl", "Front left")}${cell("fr", "Front right")}${cell("rl", "Rear left")}${cell("rr", "Rear right")}</div>`);
+  }
+  if (h.cells) {
+    const c = h.cells, word = c.mv <= 30 ? "even" : c.mv <= 60 ? "a little uneven" : "uneven";
+    out.push(healthRow("Battery cells", `${c.mv} mV apart`, `${word}, while parked${c.soc != null ? ` at ${Math.round(c.soc)}%` : ""}${c.then_mv != null ? ` · was ${c.then_mv} mV around ${fmtDay(c.since)}` : ""}. A rough guide: a low battery reads wider`, c.mv > 60 ? "warn" : ""));
+  }
+  if (h.heat) out.push(healthRow("Battery heat", `${h.heat.last_c}°C`, `highest on ${fmtDay(h.heat.last_day)} · 30-day highest ${h.heat.top_c}°C on ${fmtDay(h.heat.top_day)}`));
+  if (h.regen) out.push(healthRow("Braking energy", `${h.regen.kwh} kWh`, `recovered in ${h.regen.days} day${h.regen.days === 1 ? "" : "s"}`));
+  if (h.software) {
+    const s = h.software, cmp = s.before && s.after ? ` · ${s.before} → ${s.after} Wh/km before and after (weather and roads count too)` : "";
+    out.push(healthRow("Software", hEsc(s.version || "—"), [s.ready ? `<b>${hEsc(s.ready)} is ready to install</b>` : "", s.since ? `installed ${fmtDay(s.since)}${cmp}` : ""].filter(Boolean).join(" · ")));
+  }
+  document.getElementById("health-body").innerHTML = out.join("");
+  card.style.display = out.length ? "" : "none";
+  if (chargeEta && lastStatusCache) renderLastStatus(lastStatusCache);
+}
+async function loadHealth() {
+  if (STATIC_MODE) return;
+  try { const r = await fetch("/api/car-extras"); if (r.ok) renderHealth(await r.json()); } catch (_) { /* the card keeps what it shows */ }
+}
 function renderLastStatus(ls, note) {
   if (!ls || !ls.status) return;
   lastStatusCache = ls;
@@ -9902,7 +9952,7 @@ function renderLastStatus(ls, note) {
     return;
   }
   const label = {
-    charging: "⚡ Charging",
+    charging: `⚡ Charging${chargeEta > Date.now() / 1000 ? ` · done at ${fmtClock(chargeEta)}` : ""}`,
     driving: `🚗 Driving${ls.speed_kmh ? " · " + Math.round(ls.speed_kmh) + " km/h" : ""}`,
     stopped: "🚗 Trip in progress — stopped briefly",
     parked: "🅿️ Parked",
