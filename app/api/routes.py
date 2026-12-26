@@ -5938,6 +5938,35 @@ def _auto_repair_arrivals(session: Session) -> int:
         return 0
 
 
+ALERTS_CHECK_HOUR = 9        # local time: a phone buzzing at 3 am helps nobody
+
+
+def _auto_check_alerts(session: Session) -> bool:
+    """Run the trend alerts once a day, from 9 in the morning. True when run.
+
+    Only on a one-server install, where nothing else calls /api/alerts/check;
+    elsewhere a cron does. Never lets a fault here cost the sync.
+    """
+    from .. import one_server
+
+    if not one_server.enabled():
+        return False
+    now = sync_mod.now_local()
+    today = now.date().isoformat()
+    try:
+        if now.hour < ALERTS_CHECK_HOUR or state.get(session, state.ALERTS_CHECK_DAY_KEY) == today:
+            return False
+        # Stamped first, as the arrival repair is: a fault costs one day.
+        state.put(session, state.ALERTS_CHECK_DAY_KEY, today)
+        session.commit()
+        alerts_check(days=30, session=session)
+        session.commit()
+        return True
+    except Exception:  # noqa: BLE001 — never let this break the sync
+        session.rollback()
+        return False
+
+
 def _settle_shadows(session: Session) -> int:
     # Bounded, and skipped rather than waited out. Settling is retried on every
     # sync tick and dashboard load, so missing one costs nothing — whereas a
@@ -6064,6 +6093,7 @@ def sync_now(wake: bool = Query(False), session: Session = Depends(get_session))
     # Before anything else, since it needs no network and a failure to reach
     # Tesla must not also cost the trip the car already streamed.
     _settle_shadows(session)
+    _auto_check_alerts(session)
     # Carry what the car streamed into the history the dashboard reads. Also
     # before the poll, and for the same reason: this depends on nothing
     # outside the database, so a Tesla API that is down, rate-limited or

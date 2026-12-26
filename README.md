@@ -49,7 +49,7 @@ bash <(curl -sL https://chuahph.github.io/EV-Analyzer/setup)
 `scripts/setup/cloud.sh` makes one free-tier `e2-micro` server;
 `scripts/setup/server.sh` puts the app, its database, the car's receiver and
 the web server on it; `/setup` in the app walks through signing in and
-approving the key; `ev` on the server handles updates (nightly, going back if a
+approving the key; `ev` on the server handles updates (4 times a day, going back if a
 new version does not start), backups and sending the car its settings. The
 steps are in [the quick guide](app/static/docs/quick-setup.html), and the whole app is
 drawn as flow charts in [How it works](app/static/docs/how-it-works.html)
@@ -535,9 +535,11 @@ moves you want caught.
 
 ## Updates
 
-The server looks for a new version on `main` every night (about 3:30 to 4:30 am
-Malaysia time), saves the database, builds the app and starts it. If the new
-version does not answer, it goes back to the one before. To do it now:
+The server looks for a new version on `main` four times a day (from 3:30 and 9:30,
+am and pm Malaysia time, within an hour), saves the
+database, builds the app and starts it. It never does so during a drive: the new
+version then waits for the next time. If it does not answer once started, the
+server goes back to the one before. To do it now:
 
 ```bash
 sudo ev update
@@ -548,8 +550,13 @@ with `update` at the end. The app
 answers 502 for a few minutes while it restarts. The dashboard's footer shows the
 version that is running.
 
-The nightly update changes the app only. New versions of the server's own scripts
-(`ev`, the bridge, the car's settings) arrive when the setup line is pasted again.
+The automatic update changes the app only. New versions of the server's own
+scripts (`ev`, the bridge, the car's settings) arrive when the setup line is
+pasted again. For `ev` and its timers alone, after an update:
+
+```bash
+sudo bash /opt/ev-analyzer/scripts/setup/ev refresh
+```
 
 ## Optional settings
 
@@ -571,7 +578,6 @@ The jobs below are optional and are not scheduled for you. Add the ones you want
 with `sudo crontab -e` on the server (times are UTC):
 
 ```cron
-0 1 * * * curl -fsS -o /dev/null -H "x-sync-key: $(cat /etc/ev-analyzer/sync.key)" http://127.0.0.1:8000/api/alerts/check
 0 2 1 * * curl -fsS -o /dev/null -H "x-sync-key: $(cat /etc/ev-analyzer/sync.key)" http://127.0.0.1:8000/api/reports/monthly
 0 3 * * 0 curl -fsS -o /dev/null -H "x-sync-key: $(cat /etc/ev-analyzer/sync.key)" http://127.0.0.1:8000/api/backup
 ```
@@ -629,7 +635,7 @@ wants to parse it instead.
 previous period, the battery projected to lose range faster than typical, a
 service due/overdue, or an unusually large standby drain while parked. It
 reuses the same web-push subscriptions and event webhook as everything else,
-so all it needs is a daily [schedule](#running-something-on-a-schedule). It de-duplicates
+and a one-server install runs it by itself every morning after 9. It de-duplicates
 internally — a standing condition is re-sent only when it changes meaningfully
 or after a ~7-day cooldown — so running it more often than daily is harmless,
 it just won't nag. With neither VAPID push keys nor `EVENT_WEBHOOK_URL`
@@ -882,7 +888,7 @@ scripts/telemetry/
                     The app serves all three itself (/vm, /car and
                     /scripts/telemetry/bridge.py), from the code it runs, so
                     a relay is only ever built from your own fork.
-tests/              pytest suite (782 tests)
+tests/              pytest suite (789 tests)
 ```
 
 ## Tests

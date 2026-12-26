@@ -160,8 +160,9 @@ CHARTS = [
         "The VM is a small computer at Google that is always on. It runs the receiver, the app, the database and "
         "the web server, and does all of this without you.",
         step("<b>Every 30 minutes</b> a check closes trips the car went quiet on and looks at the data stream",
-             "<b>Every night</b> the trips are copied, and the last 7 copies are kept on the server"),
-        ask("Is there a new version tonight?", "It is built first, then swapped in. The app shows 502 for a few minutes. "
+             "<b>Every night</b> the trips are copied, and the last 7 copies are kept on the server",
+             "<b>Every morning</b> the trends are checked: efficiency, battery range, services due, drain while parked"),
+        ask("Is there a new version? (looked for 4 times a day)", "It is built first, then swapped in, never during a drive. The app shows 502 for a few minutes. "
             "If the new version does not answer, the old one comes back"),
         ask("Is a new security certificate signed by someone the car does not know yet?", "The car is sent its settings again"),
         end("Carries on"))),
@@ -184,7 +185,7 @@ OVERVIEW = """<figure><svg viewBox="0 0 360 424" role="img" aria-label="The car 
 # How the accounts, names and keys hang together on the one-server setup.
 LINKS = """<section class="wide" id="links"><h2>What belongs to what</h2>
 <p>Three accounts (Cloudflare, Google and Tesla), one server and one key pair. The key is what makes the car trust your server.</p>
-<div class="pair"><figure><svg viewBox="0 0 360 520" role="img" aria-label="GitHub gives the server a new version each night. Cloudflare points your two web names at the server. The server holds the app, the database, the receiver, the private key and the certificate. It signs in to Tesla and sends the car its signed settings through Tesla. The car sends readings to the receiver. You open the app on your phone with a passcode, and approve the public key for the car once in the Tesla app.">
+<div class="pair"><figure><svg viewBox="0 0 360 520" role="img" aria-label="GitHub gives the server its new versions. Cloudflare points your two web names at the server. The server holds the app, the database, the receiver, the private key and the certificate. It signs in to Tesla and sends the car its signed settings through Tesla. The car sends readings to the receiver. You open the app on your phone with a passcode, and approve the public key for the car once in the Tesla app.">
 <g font-size="12.5" text-anchor="middle" fill="var(--ink)">
 <rect x="8" y="8" width="164" height="50" rx="9" fill="var(--box)" stroke="var(--line)"/><text x="90" y="29" font-weight="700">GitHub</text><text x="90" y="46" fill="var(--soft)">the app's code</text>
 <rect x="188" y="8" width="164" height="50" rx="9" fill="var(--box)" stroke="var(--line)"/><text x="270" y="29" font-weight="700">Cloudflare</text><text x="270" y="46" fill="var(--soft)">your web name</text>
@@ -198,7 +199,7 @@ LINKS = """<section class="wide" id="links"><h2>What belongs to what</h2>
 <rect x="128" y="404" width="104" height="52" rx="9" fill="var(--box)" stroke="var(--line)"/><text x="180" y="425" font-weight="700">Tesla</text><text x="180" y="443" fill="var(--soft)">developer app</text>
 <rect x="248" y="404" width="104" height="52" rx="9" fill="var(--phone)"/><text x="300" y="425" font-weight="700" fill="#04222a">Your phone</text><text x="300" y="443" fill="#04222a">Tesla app</text></g>
 <g stroke="var(--line2)" stroke-width="2" fill="none" marker-end="url(#a)"><path d="M90 58V114"/><path d="M270 58V114"/><path d="M40 404V320"/><path d="M160 316V400" marker-start="url(#a)"/><path d="M286 404V320"/><path d="M300 456V488H60V460" stroke="var(--askl)"/><path d="M128 430H116"/></g>
-<g font-size="12" fill="var(--soft)"><text x="98" y="82">new version,</text><text x="98" y="97">every night</text><text x="278" y="82">both names</text><text x="278" y="97">point here</text><text x="48" y="357">readings</text><text x="168" y="342">sign-in, and the</text><text x="168" y="357">car's settings,</text><text x="168" y="372">signed by the key</text><text x="294" y="382">passcode</text><text x="180" y="508" text-anchor="middle" fill="var(--ink)">you approve the public key, once</text></g>
+<g font-size="12" fill="var(--soft)"><text x="98" y="82">new version,</text><text x="98" y="97">4 times a day</text><text x="278" y="82">both names</text><text x="278" y="97">point here</text><text x="48" y="357">readings</text><text x="168" y="342">sign-in, and the</text><text x="168" y="357">car's settings,</text><text x="168" y="372">signed by the key</text><text x="294" y="382">passcode</text><text x="180" y="508" text-anchor="middle" fill="var(--ink)">you approve the public key, once</text></g>
 </svg><figcaption>Blue marks the key: the private half stays on the server, the public half goes into the car.</figcaption></figure>
 <div><table class="stack"><thead><tr><th>Part</th><th>What it does</th><th>If it is lost</th></tr></thead><tbody>
 <tr><td>Web name</td><td>The address of the app, and with <b>telemetry.</b> in front, of the receiver. Tesla ties the key to it</td><td>Let it lapse and the setup must be done again. Keep renewal on</td></tr>
@@ -239,7 +240,7 @@ WALK = [
          "nobody can look in, you included"),
     ]),
     ("By itself, in the background", [
-        ("GitHub", "Google VM", "A <b>new version</b> of the app, every night if there is one. Only code comes in; no trips go out.",
+        ("GitHub", "Google VM", "A <b>new version</b> of the app, if there is one. The VM looks 4 times a day, and never swaps it during a drive. Only code comes in; no trips go out.",
          "the app stays as it is"),
         ("Google VM", "Tesla", "Every 30 minutes the VM <b>checks</b> that the car's data has not stopped, and closes trips the car went quiet on.",
          "a silent car goes unnoticed"),

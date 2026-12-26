@@ -349,3 +349,85 @@ def test_every_guide_file_the_setup_guide_links_to_is_there():
     names = set(re.findall(r"/static/docs/([\w.-]+)", html))
     assert {"quick-setup.html", "how-it-works.html", "app-tour.mp4", "user-guide.pdf"} <= names
     assert [n for n in names if not (ROOT / "app/static/docs" / n).is_file()] == []
+
+
+def test_the_trend_alerts_run_by_themselves_once_a_morning(box, monkeypatch):
+    # Nothing called /api/alerts/check on a one-server install: the outside
+    # cron that did was switched off with the rest.
+    from datetime import datetime
+
+    from app.api import routes
+    calls, clock = [], [datetime(2026, 12, 26, 8, 59)]
+    monkeypatch.setattr(routes, "alerts_check", lambda **kw: calls.append(kw["days"]))
+    monkeypatch.setattr(routes.sync_mod, "now_local", lambda: clock[0])
+    with SessionLocal() as s:
+        state.put(s, state.ALERTS_CHECK_DAY_KEY, "")
+        assert routes._auto_check_alerts(s) is False          # too early
+        clock[0] = datetime(2026, 12, 26, 9, 5)
+        assert routes._auto_check_alerts(s) is True
+        assert routes._auto_check_alerts(s) is False          # once a day
+        clock[0] = datetime(2026, 12, 27, 14, 0)
+        monkeypatch.setattr(routes, "alerts_check", lambda **kw: 1 / 0)
+        assert routes._auto_check_alerts(s) is False          # a fault stays here
+        monkeypatch.delenv("EV_ONE_SERVER")
+        clock[0] = datetime(2026, 12, 28, 14, 0)
+        assert routes._auto_check_alerts(s) is False          # a cron does it there
+        state.put(s, state.ALERTS_CHECK_DAY_KEY, "")
+        s.commit()
+    assert calls == [30]
+
+
+def test_a_drive_under_way_is_reported_until_the_car_goes_quiet(client, monkeypatch):
+    import time
+
+    from app.api import routes
+    monkeypatch.setattr(state, "active_token", lambda s: "tok")
+    monkeypatch.setattr(state, "active_vin", lambda s: VIN)
+    monkeypatch.setattr(one_server, "key_paired", lambda s, v: True)
+    trip = [{"ts": 1}]
+    monkeypatch.setattr(routes, "_shadow_open", lambda s, v: (trip[0], None))
+    monkeypatch.setattr(routes, "_LIVE_MEM", {VIN: {"_t": time.time() - 60}})
+    assert _status(client)["driving"] is True
+    routes._LIVE_MEM[VIN]["_t"] = time.time() - 3600          # lost signal long ago
+    assert _status(client)["driving"] is False
+    routes._LIVE_MEM[VIN]["_t"], trip[0] = time.time(), None  # parked, still sending
+    assert _status(client)["driving"] is False
+
+
+@pytest.mark.parametrize("when,arg,restarted", [
+    ("never", "auto", True), ("before", "auto", False), ("during", "auto", False),
+    ("before", "", True), ("down", "auto", True)])
+def test_an_automatic_update_waits_for_the_end_of_a_drive(tmp_path, when, arg, restarted):
+    for d in ("etc", "src", "data", "bin"):
+        (tmp_path / d).mkdir()
+    (tmp_path / "etc" / "running").write_text("a" * 40)
+    (tmp_path / "etc" / "branch").write_text("main")
+    (tmp_path / "etc" / "sync.key").write_text("k")
+    text = (ROOT / "scripts" / "setup" / "ev").read_text()
+    for a, b in (("/etc/ev-analyzer", "etc"), ("/opt/ev-analyzer", "src"), ("/var/lib/ev-analyzer", "data")):
+        text = text.replace(f"={a} ", f"={tmp_path}/{b} ")
+    (tmp_path / "ev").write_text(text.replace('"$(id -u)" -eq 0', "0 -eq 0"))
+    log = tmp_path / "log"
+    stubs = {
+        "git": f'case "$*" in *rev-parse*) echo {"b" * 40};; esac',
+        "docker": f'echo "$1" >> {log}',
+        "sleep": ":",
+        # The app's status: driving from the start, or once the build is done.
+        "curl": f"""case "$*" in *setup/status*)
+          case {when} in never) d=false;; before) d=true;; down) exit 7;;
+            during) grep -q build {log} 2>/dev/null && d=true || d=false;; esac
+          echo "{{\\"driving\\":$d}}";; esac""",
+    }
+    for name, body in stubs.items():
+        f = tmp_path / "bin" / name
+        f.write_text("#!/bin/bash\n" + body + "\n")
+        f.chmod(0o755)
+    r = subprocess.run(["bash", str(tmp_path / "ev"), "update", *([arg] if arg else [])],
+                       capture_output=True, text=True,
+                       env={**os.environ, "PATH": f"{tmp_path}/bin:{os.environ['PATH']}"})
+    assert r.returncode == 0, r.stderr
+    did = log.read_text().split() if log.exists() else []
+    assert ("run" in did) is restarted, r.stdout
+    assert ((tmp_path / "etc" / "running").read_text().strip() == "b" * 40) is restarted
+    if when == "during":
+        assert "build" in did

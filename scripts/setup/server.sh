@@ -192,18 +192,8 @@ fi
 echo "  running ✓"
 
 say "Keeping it going by itself"
-unit() {   # unit <name> <what> <timer line>
-  printf '[Unit]\nDescription=EV Analyzer: %s\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/ev %s\n' "$1" "$2" > "/etc/systemd/system/ev-$1.service"
-  printf '[Unit]\nDescription=EV Analyzer: %s\n[Timer]\n%s\n[Install]\nWantedBy=timers.target\n' "$1" "$3" > "/etc/systemd/system/ev-$1.timer"
-}
-unit connect connect $'OnBootSec=2min\nOnUnitInactiveSec=1min\nAccuracySec=10s'
-unit tick tick $'OnBootSec=5min\nOnUnitActiveSec=30min'
-unit backup backup $'OnCalendar=*-*-* 19:10:00\nPersistent=true'
-unit update update $'OnCalendar=*-*-* 19:30:00\nRandomizedDelaySec=1h\nPersistent=true'
-systemctl daemon-reload
-systemctl enable --now certbot.timer ev-connect.timer ev-tick.timer ev-backup.timer >>"$LOG" 2>&1
-if [ "${AUTO_UPDATE:-yes}" = no ]; then systemctl disable --now ev-update.timer >>"$LOG" 2>&1 || true
-else systemctl enable --now ev-update.timer >>"$LOG" 2>&1; fi
+systemctl enable --now certbot.timer >>"$LOG" 2>&1
+AUTO_UPDATE=${AUTO_UPDATE:-yes} ev timers >>"$LOG" 2>&1
 
 say "Last check"
 curl -fsS -m 20 ${CURL_ARGS:-} "https://$DOMAIN/api/ping" >/dev/null || die "https://$DOMAIN does not answer"

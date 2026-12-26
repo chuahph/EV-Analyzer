@@ -114,6 +114,24 @@ def _arriving_here(session: Session, vin: str, car: dict) -> bool:
     return bool(sent) and max(live, _heard_at(session, vin)) > sent
 
 
+DRIVING_QUIET_SEC = 20 * 60   # a trip left open by lost signal stops counting
+
+
+def driving(session: Session) -> bool:
+    """A trip is under way, so the box leaves a new version for later: the
+    restart would blank the Live page for a minute or two."""
+    from .api.routes import _LIVE_MEM, _shadow_open
+
+    vin = state.active_vin(session) or ""
+    if not vin or not _shadow_open(session, vin)[0]:
+        return False
+    try:
+        live = float((_LIVE_MEM.get(vin) or {}).get("_t") or 0.0)
+    except (TypeError, ValueError):
+        live = 0.0
+    return time.time() - max(live, _heard_at(session, vin)) < DRIVING_QUIET_SEC
+
+
 def unfinished(session: Session) -> bool:
     """No car has sent anything yet: the app opens on the checklist, so a phone
     put away after the sign-in comes back to the step that is left."""
@@ -135,7 +153,7 @@ def setup_status(session: Session = Depends(get_session)) -> dict:
     return {"one_server": enabled(), "domain": domain,
             "tesla_app": auth.oauth_configured(), "linked": linked, "paired": paired,
             "car": {"state": car.get("state"), "text": car.get("text"), "at": car.get("at")},
-            "arriving": arriving, "ready": arriving,
+            "arriving": arriving, "ready": arriving, "driving": driving(session),
             # A history is there already: the app is worth opening meanwhile.
             "history": linked and _arriving(session, vin)}
 

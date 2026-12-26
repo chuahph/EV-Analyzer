@@ -173,6 +173,8 @@ MATRIX_SINCE_KEY = "matrix_since"  # JSON {last_trips} or {from}: where the
 # version wrote them, so the only honest boundary is one a person draws, and
 # drawing it here is reversible where deleting the rows is not. Absent means the
 # report starts at the telemetry cutover (see driving_matrix).
+ALERTS_CHECK_DAY_KEY = "alerts_check_day"  # local date of the last automatic
+# run of the trend alerts on a one-server install (no cron calls them there).
 ARRIVAL_REPAIR_AT_KEY = "arrival_repair_at"  # epoch of the last automatic
 # run of /api/repair-arrivals. That job reclaims the last few hundred metres of
 # a trip whose stream died before the car finished parking — underground, most
