@@ -732,8 +732,7 @@ function spotAutoTick(L) {
   if (heardNow && ((gear && gear !== "P") || moving)) { spotAuto.armed = true; spotAuto.drivenAt = Date.now(); spotAuto.pSince = 0; spotAuto.retries = 0; spotAuto.retryAt = 0; }
   if (spotAuto.run) {
     // The ask box (no signal) closes once the car is heard again, driving.
-    // Heard since the camera opened, not just lately: near home the camera
-    // opens 12 s into the silence, while the last reading is under 15 s old.
+    // Heard since the camera opened, not just lately.
     const heard = nw.age_sec != null && nw.age_sec < 15 && (!spotAuto.run.at || heardAt > spotAuto.run.at - 1000);
     // A photo asked for by tap (Retake, or Take photo with no signal) goes
     // ahead on the car's old gear; only the car heard driving stops it.
@@ -768,7 +767,9 @@ function spotAutoTick(L) {
 // 40 km/h, not a crawl: on 20 Nov the car was last heard at 20 km/h as it
 // rolled into a car park with no signal, and a 15 km/h limit kept the camera
 // shut. The still-picture check is what waits for the car to stop.
-const SPOT_QUIET_S = 30, SPOT_QUIET_NEAR_S = 12, SPOT_CRAWL_KMH = 40;
+// The same 30 s everywhere (27 Dec, asked for): near Home it was 12 s until then.
+// SPOT_SAY_S: how long before the Live page says why there will be no camera.
+const SPOT_QUIET_S = 30, SPOT_SAY_S = 12, SPOT_CRAWL_KMH = 40;
 // Your saved places (Home, Office...), kept on the phone so they are there
 // with no signal: going quiet near one is arriving at its car park, even when
 // the car was last heard stopped (the barrier before the ramp), which away
@@ -881,12 +882,17 @@ setInterval(() => {
     const L = glLiveState.data, nw = (L && L.now) || {};
     if (nw.age_sec == null || !glLiveState.recvAt) { spotStatus(null); return; }
     const viewed = (t - spotAuto.viewSince) / 1000;
-    const quiet = Math.min(+nw.age_sec + (t - glLiveState.recvAt) / 1000, seen ? viewed : Infinity);
+    // And only from when the newest reading reached the phone: on a weak signal
+    // it can be 25 s old already as it comes in, and the camera then opened a
+    // few seconds after the signal went.
+    if (nw.ts !== spotAuto.tsSeen) { spotAuto.tsSeen = nw.ts; spotAuto.tsAt = glLiveState.recvAt; }
+    const quiet = Math.min(+nw.age_sec + (t - glLiveState.recvAt) / 1000, seen ? viewed : Infinity,
+      nw.ts ? (t - spotAuto.tsAt) / 1000 : Infinity);
     if (quiet < 6 || !spotOnLive()) spotStatus(null);
     // Past the wait but held back: say why, once per reason.
     const why = (r) => {
-      if (quiet >= SPOT_QUIET_NEAR_S) spotStatus("no camera: " + r);
-      if (quiet >= SPOT_QUIET_NEAR_S && spotAuto.lastWhy !== r) { spotAuto.lastWhy = r; spotLog(`no signal ${Math.round(quiet)} s, no camera: ${r}`); }
+      if (quiet >= SPOT_SAY_S) spotStatus("no camera: " + r);
+      if (quiet >= SPOT_SAY_S && spotAuto.lastWhy !== r) { spotAuto.lastWhy = r; spotLog(`no signal ${Math.round(quiet)} s, no camera: ${r}`); }
     };
     // Gone quiet soon after a P photo, last word P: maybe a short stop and
     // then driven on with no signal. Look again; the same view takes nothing.
@@ -941,20 +947,14 @@ setInterval(() => {
     // Last heard standing in D: a light or a queue. The car can go quiet
     // there too, and the still view then took a photo at the light (24 Nov).
     let near = spotNearPlace(nw.lat, nw.lon) || spotNearNav(L, nw);
-    // Near Home or another usual spot, sooner: the phone is out of its mount
-    // within half a minute of arriving (8 Dec, trip 3448 to Home: its signal
-    // went at the bay and no photo).
     // The phone's own signal: underground it goes too, while on the road it
     // is only the car's that drops out (its modem is weaker), and the camera
     // then waited through the drive and photographed a light in D (29 Nov).
     // Away from saved places, only with the phone off the server as well.
     const phoneOff = navigator.onLine === false || t - Math.max(glLiveState.recvAt, spotAuto.viewSince) >= SPOT_PHONE_OFF_MS;
-    // The quick 12 s only rolling in (or with the phone's signal gone too):
-    // last heard standing near one, it may be a light by it, and waits 30 s.
-    const quick = near && (v > SPOT_STOP_KMH || phoneOff);
-    if (quiet < (quick ? SPOT_QUIET_NEAR_S : SPOT_QUIET_S)) {
+    if (quiet < SPOT_QUIET_S) {
       spotAuto.lastWhy = null;
-      if (quiet >= 6) spotStatus(`car quiet ${Math.round(quiet)} s · camera at ${quick ? SPOT_QUIET_NEAR_S : SPOT_QUIET_S} s${near ? " (near " + near + ")" : ""}`);
+      if (quiet >= 6) spotStatus(`car quiet ${Math.round(quiet)} s · camera at ${SPOT_QUIET_S} s${near ? " (near " + near + ")" : ""}`);
       return;
     }
     if (v > SPOT_CRAWL_KMH) return why(`last heard at ${Math.round(v)} km/h`);
@@ -1006,7 +1006,7 @@ setInterval(() => {
     if (spotAuto.lastErr !== m) { spotAuto.lastErr = m; spotLog("no-signal check failed: " + m); }
     spotStatus("check failed: " + m);
   }
-}, 2000);   // every 2 s: the 12 s near home is not 12-17 s
+}, 2000);
 function spotAutoBox() {
   let box = document.getElementById("spot-auto");
   if (!box) {
