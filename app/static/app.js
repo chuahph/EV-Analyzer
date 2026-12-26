@@ -5818,6 +5818,65 @@ function setBuildInfo(info) {
   }
 }
 if (window.BUILD_INFO) setBuildInfo(window.BUILD_INFO);
+
+// Update now, Restart app, Restart server (a one-server install whose own tools
+// know them). The server looks for the tap every minute; while it restarts
+// nothing answers. Followed until it says how it went.
+const SERVER_GIVEUP_MS = 15 * 60000;
+async function serverCall(path, post) {
+  const r = await fetch("/api/server" + path, { method: post ? "POST" : "GET", cache: "no-store" });
+  return { code: r.status, body: await r.json().catch(() => ({})) };
+}
+async function serverInit() {
+  if (STATIC_MODE) return;
+  try {
+    const { code, body } = await serverCall("");
+    if (code !== 200 || !body.can) return;
+    document.getElementById("server-box").classList.remove("hidden");
+    if (body.tools_new) document.getElementById("server-say").textContent = "Your server has an update waiting. Tap Update now.";
+  } catch (_) { /* offline: no buttons */ }
+}
+async function serverDo(what) {
+  const btns = [...document.querySelectorAll("#server-box [data-server]")];
+  const say = (t) => { document.getElementById("server-say").textContent = t; };
+  const end = (t) => { say(t); btns.forEach((b) => { b.disabled = false; }); };
+  if (what === "reboot" && !confirm("Restart the server? The app is away for about 3 minutes. The car keeps its readings and sends them afterwards.")) return;
+  btns.forEach((b) => { b.disabled = true; });
+  say("Asking the server…");
+  let got;
+  try {
+    got = await serverCall("/" + what, true);
+    if (got.code === 409) {
+      if (!confirm("The car is being driven. Live stops for a few minutes meanwhile. Do it anyway?")) { end("Not done: the car is being driven."); return; }
+      got = await serverCall(`/${what}?anyway=true`, true);
+    }
+  } catch (_) { end("No answer from the server. Check your signal and try again."); return; }
+  if (got.code === 401) { location.href = "/login"; return; }
+  if (!got.body.ok) { end("The server could not take the request. Try again in a minute."); return; }
+  const asked = got.body.at, t0 = Date.now();
+  say("Starting within a minute…");
+  let seen = "";
+  while (Date.now() - t0 < SERVER_GIVEUP_MS) {
+    await new Promise((r) => setTimeout(r, 4000));
+    let st = null;
+    try { const x = await serverCall(""); if (x.code === 200) st = x.body; } catch (_) { /* restarting */ }
+    if (!st) { if (seen) say("Restarting…"); continue; }
+    if (st.waiting || !(st.at >= asked)) {
+      if (!seen && Date.now() - t0 > 4 * 60000) { end("The server has not started it yet. Look again in a few minutes."); return; }
+      continue;
+    }
+    seen = st.state;
+    if (seen === "done") { say(`${st.text} Loading it…`); setTimeout(() => location.reload(), 2500); return; }
+    if (seen === "looking" || seen === "updating" || seen === "rebooting") { say(st.text); continue; }
+    end(st.text); return;
+  }
+  end("This is taking longer than usual. Look again in a few minutes.");
+}
+document.getElementById("server-box")?.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-server]");
+  if (b) serverDo(b.dataset.server);
+});
+serverInit();
 tickClock();
 setInterval(tickClock, 1000);
 

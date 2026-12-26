@@ -6,7 +6,7 @@
  *   - navigations & data  -> network-first, fall back to cache when offline
  *   - other assets        -> cache-first, fall back to network
  */
-const CACHE = "ev-analyzer-v603"; // bump to invalidate cached assets on update
+const CACHE = "ev-analyzer-v604"; // bump to invalidate cached assets on update
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -104,6 +104,8 @@ self.addEventListener("fetch", (event) => {
   // Spot photos: the browser's own cache keeps them; copies here were never
   // cleared when a photo was deleted.
   if (url.pathname.startsWith("/api/park-photo")) return;
+  // How an update or a restart is going: an old answer would be a wrong one.
+  if (url.pathname.startsWith("/api/server")) return;
 
   if (request.mode === "navigate" || isData(url) || isAppAsset(url)) {
     event.respondWith(networkFirst(request));

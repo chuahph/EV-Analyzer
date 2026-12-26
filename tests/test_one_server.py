@@ -1,6 +1,7 @@
 """The one-server setup: its checklist, its status for the box, its scripts."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -394,24 +395,33 @@ def test_a_drive_under_way_is_reported_until_the_car_goes_quiet(client, monkeypa
     assert _status(client)["driving"] is False
 
 
-@pytest.mark.parametrize("when,arg,restarted", [
-    ("never", "auto", True), ("before", "auto", False), ("during", "auto", False),
-    ("before", "", True), ("down", "auto", True)])
-def test_an_automatic_update_waits_for_the_end_of_a_drive(tmp_path, when, arg, restarted):
-    for d in ("etc", "src", "data", "bin"):
-        (tmp_path / d).mkdir()
+def _box(tmp_path, when="never"):
+    """scripts/setup/ev on a pretend server: its folders under tmp_path, and
+    every program that would touch the real one replaced by a note in log."""
+    for d in ("etc", "src/scripts/setup", "src/scripts/telemetry", "data", "bin", "run", "units", "lib", "bridge"):
+        (tmp_path / d).mkdir(parents=True)
     (tmp_path / "etc" / "running").write_text("a" * 40)
     (tmp_path / "etc" / "branch").write_text("main")
     (tmp_path / "etc" / "sync.key").write_text("k")
-    text = (ROOT / "scripts" / "setup" / "ev").read_text()
-    for a, b in (("/etc/ev-analyzer", "etc"), ("/opt/ev-analyzer", "src"), ("/var/lib/ev-analyzer", "data")):
-        text = text.replace(f"={a} ", f"={tmp_path}/{b} ")
-    (tmp_path / "ev").write_text(text.replace('"$(id -u)" -eq 0', "0 -eq 0"))
+    text = (ROOT / "scripts" / "setup" / "ev").read_text().replace('"$(id -u)" -eq 0', "0 -eq 0")
+    for a, b in (("/etc/ev-analyzer", "etc"), ("/opt/ev-analyzer", "src"), ("/var/lib/ev-analyzer", "data"),
+                 ("/usr/local/lib/ev-analyzer", "lib"), ("/usr/local/bin/ev", "ev"), ("/run/ev-", "run/ev-"),
+                 ("/var/log/", "run/"), ("/etc/systemd/system", "units"), ("/opt/tesla-bridge", "bridge"),
+                 ("/var/run/reboot-required", "run/reboot-required")):
+        text = text.replace(a, f"{tmp_path}/{b}")
+    (tmp_path / "ev").write_text(text)
+    (tmp_path / "src/scripts/setup/ev").write_text(text)
+    for f in ("02-configure-vehicle.sh", "bridge.py"):
+        t = (ROOT / "scripts" / "telemetry" / f).read_text()
+        for d in ("lib", "src/scripts/telemetry"):
+            (tmp_path / d / f).write_text(t)
+    (tmp_path / "bridge/bridge.py").write_text("old")
     log = tmp_path / "log"
     stubs = {
         "git": f'case "$*" in *rev-parse*) echo {"b" * 40};; esac',
-        "docker": f'echo "$1" >> {log}',
-        "sleep": ":",
+        "docker": f'echo "docker-$1" >> {log}',
+        "systemctl": f'echo "systemctl-$1" >> {log}',
+        "sleep": ":", "fuser": "exit 1",
         # The app's status: driving from the start, or once the build is done.
         "curl": f"""case "$*" in *setup/status*)
           case {when} in never) d=false;; before) d=true;; down) exit 7;;
@@ -422,12 +432,84 @@ def test_an_automatic_update_waits_for_the_end_of_a_drive(tmp_path, when, arg, r
         f = tmp_path / "bin" / name
         f.write_text("#!/bin/bash\n" + body + "\n")
         f.chmod(0o755)
-    r = subprocess.run(["bash", str(tmp_path / "ev"), "update", *([arg] if arg else [])],
-                       capture_output=True, text=True,
-                       env={**os.environ, "PATH": f"{tmp_path}/bin:{os.environ['PATH']}"})
-    assert r.returncode == 0, r.stderr
-    did = log.read_text().split() if log.exists() else []
-    assert ("run" in did) is restarted, r.stdout
+
+    def run(*args):
+        log.write_text("")
+        r = subprocess.run(["bash", str(tmp_path / "ev"), *args], capture_output=True, text=True,
+                           env={**os.environ, "PATH": f"{tmp_path}/bin:{os.environ['PATH']}"})
+        assert r.returncode == 0, r.stderr
+        said = tmp_path / "data" / "update.json"
+        return log.read_text().split(), json.loads(said.read_text()) if said.exists() else {}
+    return run
+
+
+@pytest.mark.parametrize("when,arg,restarted,state_", [
+    ("never", "auto", True, "done"), ("before", "auto", False, "driving"),
+    ("during", "auto", False, "driving"), ("before", "", True, "done"), ("down", "auto", True, "done")])
+def test_an_automatic_update_waits_for_the_end_of_a_drive(tmp_path, when, arg, restarted, state_):
+    did, said = _box(tmp_path, when)("update", *([arg] if arg else []))
+    assert ("docker-run" in did) is restarted
     assert ((tmp_path / "etc" / "running").read_text().strip() == "b" * 40) is restarted
+    assert said["state"] == state_
     if when == "during":
-        assert "build" in did
+        assert "docker-build" in did
+
+
+def test_the_apps_buttons_reach_the_server(tmp_path, monkeypatch):
+    run, ask = _box(tmp_path), tmp_path / "data" / "update.request"
+    monkeypatch.setattr(one_server, "_SCRIPTS", tmp_path / "src" / "scripts")
+
+    did, said = run("connect")
+    assert "docker-run" not in did and said == {}          # nobody asked
+    ask.write_text("update")
+    did, said = run("connect")
+    assert "docker-run" in did and said["state"] == "done" and not ask.exists()
+    assert not one_server.tools_new(said)
+    # The timer leaves the server's own tools alone; a tap brings them.
+    new = (tmp_path / "src/scripts/setup/ev").read_text() + "# newer\n"
+    (tmp_path / "src/scripts/setup/ev").write_text(new)
+    (tmp_path / "src/scripts/telemetry/bridge.py").write_text("# newer\n")
+    _, said = run("update", "auto")
+    assert said["state"] == "current" and one_server.tools_new(said)
+    assert (tmp_path / "ev").read_text() != new
+    ask.write_text("update")
+    did, said = run("connect")
+    assert (tmp_path / "ev").read_text() == new and not one_server.tools_new(said)
+    assert (tmp_path / "bridge/bridge.py").read_text() == "# newer\n"
+    assert "ev update auto" in (tmp_path / "units/ev-update.service").read_text()
+    # Restarting the app, and the server; anything else is ignored.
+    ask.write_text("restart")
+    assert run("connect")[0] == ["docker-restart"]
+    ask.write_text("reboot")
+    did, said = run("connect")
+    assert did == ["systemctl-reboot"] and said["state"] == "rebooting"
+    assert run("connect")[1]["state"] == "done"
+    ask.write_text("$(touch x); rm")
+    assert run("connect")[0] == [] and not ask.exists()
+
+
+@pytest.mark.parametrize("when,needed,reboots", [("never", True, True), ("never", False, False), ("before", True, False)])
+def test_the_server_restarts_at_night_only_when_ubuntu_asks_and_nobody_drives(tmp_path, when, needed, reboots):
+    run = _box(tmp_path, when)
+    if needed:
+        (tmp_path / "run" / "reboot-required").write_text("")
+    assert ("systemctl-reboot" in run("night")[0]) is reboots
+
+
+def test_the_server_buttons_need_the_passcode_and_a_parked_car(client, box, monkeypatch):
+    key = {"x-sync-key": "k" * 48}
+    assert client.post("/api/server/update", headers=key).status_code == 401
+    client.post("/login", data={"passcode": "hello1234"})
+    assert client.get("/api/server").json()["can"] is False   # its tools are older than the buttons
+    assert client.post("/api/server/update").status_code == 404
+    (box / "update.json").write_text('{"state":"done","text":"ok","at":1,"tools":"x"}')
+    st = client.get("/api/server").json()
+    assert st["can"] and st["tools_new"] and not st["waiting"]
+    assert client.post("/api/server/update").json()["ok"] and (box / "update.request").read_text() == "update"
+    assert client.get("/api/server").json()["waiting"]
+    assert client.post("/api/server/rm").status_code == 422
+    monkeypatch.setattr(one_server, "driving", lambda s: True)
+    assert client.post("/api/server/reboot").status_code == 409
+    assert (box / "update.request").read_text() == "update"
+    assert client.post("/api/server/update?anyway=true").status_code == 200
+    assert (box / "update.request").read_text() == "update-anyway"

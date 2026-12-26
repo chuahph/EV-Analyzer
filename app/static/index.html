@@ -63,6 +63,12 @@
         <!-- App build / config version, parked at the foot of the garage page. -->
         <div class="home-foot">
           <p id="build-info" class="clock build"></p>
+          <div id="server-box" class="server-box hidden" role="group" aria-label="Your server">
+            <button type="button" class="btn btn-mini" data-server="update">⟳ Update now</button>
+            <button type="button" class="btn btn-mini" data-server="restart">Restart app</button>
+            <button type="button" class="btn btn-mini" data-server="reboot">Restart server</button>
+            <p id="server-say" role="status"></p>
+          </div>
           <p class="home-foot-app">EV Analyzer</p>
           <p class="home-foot-note">Works with Tesla vehicles · not affiliated with Tesla, Inc.</p>
         </div>
@@ -378,7 +384,7 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
       <p class="guide-tip">
         🔧 <strong>If you want to look yourself:</strong> in Google Cloud open <strong>Compute Engine → VM
         instances → SSH</strong> on your server and type <code>sudo ev status</code> (is all well?),
-        <code>sudo ev update</code> (get the new version now) or <code>sudo ev logs</code> (what went wrong).
+        <code>sudo ev update</code> (get the new version now; <strong>⟳ Update now</strong> on the first page does the same) or <code>sudo ev logs</code> (what went wrong).
         A page that says <strong>502</strong> for a few minutes is an update under way.
       </p>
 

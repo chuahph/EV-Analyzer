@@ -539,7 +539,8 @@ The server looks for a new version on `main` four times a day (from 3:30 and 9:3
 am and pm Malaysia time, within an hour), saves the
 database, builds the app and starts it. It never does so during a drive: the new
 version then waits for the next time. If it does not answer once started, the
-server goes back to the one before. To do it now:
+server goes back to the one before. To do it now, tap **⟳ Update now** at the foot
+of the app's first page (the server looks for the tap every minute), or on the server:
 
 ```bash
 sudo ev update
@@ -551,12 +552,17 @@ answers 502 for a few minutes while it restarts. The dashboard's footer shows th
 version that is running.
 
 The automatic update changes the app only. New versions of the server's own
-scripts (`ev`, the bridge, the car's settings) arrive when the setup line is
-pasted again. For `ev` and its timers alone, after an update:
+scripts (`ev`, the bridge, the car's settings) run as root there, so they wait
+for a tap on **⟳ Update now**; the first page says when there are some. A server
+set up before 26 December 2026 needs this once to know the buttons:
 
 ```bash
 sudo bash /opt/ev-analyzer/scripts/setup/ev refresh
 ```
+
+**Restart app** and **Restart server** are beside it. When Ubuntu's own updates
+ask for a restart, the server does that itself after the nightly copy (3:10 am
+Malaysia time), and not while the car is being driven.
 
 ## Optional settings
 
@@ -888,7 +894,7 @@ scripts/telemetry/
                     The app serves all three itself (/vm, /car and
                     /scripts/telemetry/bridge.py), from the code it runs, so
                     a relay is only ever built from your own fork.
-tests/              pytest suite (793 tests)
+tests/              pytest suite (798 tests)
 ```
 
 ## Tests

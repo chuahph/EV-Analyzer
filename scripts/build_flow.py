@@ -161,6 +161,7 @@ CHARTS = [
         "the web server, and does all of this without you.",
         step("<b>Every 30 minutes</b> a check closes trips the car went quiet on and looks at the data stream",
              "<b>Every night</b> the trips are copied, and the last 7 copies are kept on the server",
+             "When Ubuntu asks for a restart after its own updates, the server restarts itself at night, not during a drive",
              "<b>Every morning</b> the trends are checked: efficiency, battery range, services due, drain while parked"),
         ask("Is there a new version? (looked for 4 times a day)", "It is built first, then swapped in, never during a drive. The app shows 502 for a few minutes. "
             "If the new version does not answer, the old one comes back"),

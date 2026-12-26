@@ -9,8 +9,10 @@
 # code from the repository never runs as root on the server by itself. To take a
 # new version of this file and its timers:
 #   sudo bash /opt/ev-analyzer/scripts/setup/ev refresh
+# or, once it is new enough, tap Update now in the app.
 set -euo pipefail
 ETC=/etc/ev-analyzer SRC=/opt/ev-analyzer DATA=/var/lib/ev-analyzer LIB=/usr/local/lib/ev-analyzer
+TOOLS=(02-configure-vehicle.sh bridge.py)
 IMG=ev-analyzer NAME=ev-app LOCAL=http://127.0.0.1:8000
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo: sudo ev $*" >&2; exit 1; }
 say() { printf '%s  %s\n' "$(date '+%F %T')" "$*"; }
@@ -48,10 +50,15 @@ P
 key_curl() {   # the key goes in through stdin, not the process list
   printf 'header = "x-sync-key: %s"\n' "$(cat "$ETC/sync.key")" | curl -sS -m 60 -K - "$@"
 }
-note() {   # what the setup page shows about the car: note <state> <text>
-  jq -n --arg s "$1" --arg t "$2" --argjson at "$(date +%s)" '{state:$s,text:$t,at:$at}' > "$DATA/connect.json.new"
-  chmod 644 "$DATA/connect.json.new"; mv "$DATA/connect.json.new" "$DATA/connect.json"
+tell() {   # tell <file> <state> <text>: for the app to show
+  # Made outside the app's own folder and moved in whole: root never writes
+  # through a file the app could have put there.
+  local tmp; tmp=$(mktemp "$ETC/tell.XXXXXX")
+  jq -n --arg s "$2" --arg t "$3" --argjson at "$(date +%s)" --arg tools "$(tools_id /usr/local/bin/ev "${TOOLS[@]/#/$LIB/}")" \
+    '{state:$s,text:$t,at:$at,tools:$tools}' > "$tmp"
+  chmod 644 "$tmp"; mv -fT "$tmp" "$DATA/$1"
 }
+note() { tell connect.json "$@"; }   # what the setup page shows about the car
 
 connect() {
   exec 9>/run/ev-connect.lock; flock -n 9 || return 0
@@ -82,25 +89,99 @@ driving() {   # a trip is under way; an app that does not answer is not "driving
   [ "$(key_curl -f "$LOCAL/api/setup/status" 2>/dev/null | jq -r .driving 2>/dev/null || true)" = true ]
 }
 
+later() { say "$1the car is being driven: next time"; tell update.json driving "The car is being driven. The update waits for the next time."; }
+
+# The parts that run as root here: this file, and the scripts that talk to the
+# car. The app compares this with its own copy (one_server.tools_new).
+tools_id() { cat "$@" 2>/dev/null | sha256sum | cut -c1-16; }
+
+asked() {   # a button in the app: Update now, Restart app, Restart server
+  # A restart that has happened (the server is up again): say so.
+  if [ "$(jq -r .state "$DATA/update.json" 2>/dev/null || true)" = rebooting ] && healthy; then
+    tell update.json done "The server has restarted."
+  fi
+  [ -f "$DATA/update.request" ] || return 0
+  local what; what=$(head -c 20 "$DATA/update.request" 2>/dev/null | tr -cd a-z- || true)
+  rm -f "$DATA/update.request"
+  say "asked in the app: $what" >>/var/log/ev-update.log
+  case "$what" in
+    update|update-anyway)
+      update "$([ "$what" = update ] && echo auto || echo now)" >>/var/log/ev-update.log 2>&1 || true
+      # Someone tapped, so the server's own tools too; the timer never does this.
+      if jq -e '.state == "done" or .state == "current"' "$DATA/update.json" >/dev/null 2>&1 && [ "$(tools_id /usr/local/bin/ev "${TOOLS[@]/#/$LIB/}")" != "$(tools_id "$SRC/scripts/setup/ev" "${TOOLS[@]/#/$SRC/scripts/telemetry/}")" ]; then
+        bash "$SRC/scripts/setup/ev" refresh >>/var/log/ev-update.log 2>&1 || true
+      fi ;;
+    restart)
+      tell update.json updating "Restarting the app."
+      docker restart "$NAME" >/dev/null
+      if healthy; then tell update.json done "The app has restarted."
+      else tell update.json failed "The app did not start again."; fi ;;
+    reboot) tell update.json rebooting "Restarting the server. It takes about 3 minutes."; systemctl reboot ;;
+  esac
+}
+
+night() {   # the copy of the trips; then the restart Ubuntu asks for after its own updates
+  backup
+  [ -f /var/run/reboot-required ] || return 0
+  if driving; then say "restart needed, but the car is being driven: tomorrow"; return 0; fi
+  exec 8>/run/ev-update.lock; flock -n 8 || return 0
+  if fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; then say "restart needed, but Ubuntu is updating: tomorrow"; return 0; fi
+  say "restarting for Ubuntu's updates"
+  tell update.json rebooting "Restarting the server for Ubuntu's own updates."
+  systemctl reboot
+}
+
+refresh() {   # this file, its timers and the car's scripts, from the version fetched last
+  local f
+  bash -n "$SRC/scripts/setup/ev"; python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$SRC/scripts/telemetry/bridge.py"
+  install -m 755 "$SRC/scripts/setup/ev" /usr/local/bin/ev
+  mkdir -p "$LIB"
+  install -m 644 "$SRC/scripts/telemetry/02-configure-vehicle.sh" "$LIB/"
+  # The bridge takes the car's data: swapped only while the car is not driving.
+  if ! cmp -s "$SRC/scripts/telemetry/bridge.py" "$LIB/bridge.py" && ! driving; then
+    install -m 644 "$SRC/scripts/telemetry/bridge.py" "$LIB/"
+    if [ -f /opt/tesla-bridge/bridge.py ]; then
+      cp -p /opt/tesla-bridge/bridge.py /opt/tesla-bridge/bridge.py.old
+      cat "$LIB/bridge.py" > /opt/tesla-bridge/bridge.py
+      systemctl restart tesla-bridge || true; sleep 3
+      if ! systemctl is-active -q tesla-bridge; then
+        say "the new bridge did not start: the old one is back"
+        mv /opt/tesla-bridge/bridge.py.old /opt/tesla-bridge/bridge.py; systemctl restart tesla-bridge || true
+      fi
+    fi
+  fi
+  timers
+  f=$(cut -c1-7 "$ETC/running" 2>/dev/null || true)
+  tell update.json done "Now on version ${f:-unknown}."
+  if systemctl is-enabled -q ev-update.timer; then say "done: looks for a new version 4 times a day, never during a drive"
+  else say "done: automatic updates stay off"; fi
+}
+
 update() {   # update [auto|again]: auto (the timer) never restarts the app during a drive
   local old new
-  if [ "${1:-}" = auto ] && driving; then say "the car is being driven: next time"; return 0; fi
+  exec 8>/run/ev-update.lock
+  flock -n 8 || { say "an update is running already"; return 0; }
+  if [ "${1:-}" = auto ] && driving; then later ""; return 0; fi
+  tell update.json looking "Looking for a new version"
   old=$(cat "$ETC/running" 2>/dev/null || true)
   git -C "$SRC" fetch -q --depth 1 origin "$(cat "$ETC/branch")"
   new=$(git -C "$SRC" rev-parse FETCH_HEAD)
-  if [ "$new" = "$old" ]; then say "already up to date (${old:0:7})"; return 0; fi
+  if [ "$new" = "$old" ]; then say "already up to date (${old:0:7})"; tell update.json current "This is the newest version."; return 0; fi
   # One that did not start is not tried again every time; a newer one is.
   if [ "$new" = "$(cat "$ETC/bad" 2>/dev/null || true)" ] && [ "${1:-}" != again ]; then
-    say "${new:0:7} did not start last time: waiting for a newer one (sudo ev update again: try it anyway)"; return 0
+    say "${new:0:7} did not start last time: waiting for a newer one (sudo ev update again: try it anyway)"
+    tell update.json failed "The newest version did not start last time. Waiting for a newer one."; return 0
   fi
   say "updating ${old:0:7} -> ${new:0:7}"
+  tell update.json updating "Getting version ${new:0:7}. The app stops for a minute or two."
   backup
   git -C "$SRC" reset -q --hard FETCH_HEAD
   # Built first, which takes minutes: long enough for a drive to have begun.
   # The next run finds it built and only has to start it.
-  if [ "${1:-}" = auto ] && build "$new" && driving; then say "built, but the car is being driven: next time"; return 0; fi
+  if [ "${1:-}" = auto ] && build "$new" && driving; then later "built, but "; return 0; fi
   if build "$new" && start "$new" && healthy; then
     say "now on ${new:0:7}"
+    tell update.json done "Now on version ${new:0:7}."
     # The previous one is kept to go back to; older ones go.
     docker images "$IMG" --format '{{.Tag}}' | grep -vx -e "$new" -e "${old:-none}" \
       | sed "s/^/$IMG:/" | xargs -r docker rmi -f >/dev/null 2>&1 || true
@@ -110,6 +191,7 @@ update() {   # update [auto|again]: auto (the timer) never restarts the app duri
     echo "$new" > "$ETC/bad"
     [ -n "$old" ] && git -C "$SRC" reset -q --hard "$old" 2>/dev/null || true
     [ -n "$old" ] && start "$old" && healthy
+    tell update.json failed "The new version did not start. The old one is back."
     return 1
   fi
 }
@@ -124,7 +206,7 @@ timers() {   # UTC: the backup at 3:10 am in Malaysia; updates about 4, 10, 16 a
   if [ -z "$auto" ] && [ -f /etc/systemd/system/ev-update.timer ] && ! systemctl is-enabled -q ev-update.timer; then auto=no; fi
   unit connect connect $'OnBootSec=2min\nOnUnitInactiveSec=1min\nAccuracySec=10s'
   unit tick tick $'OnBootSec=5min\nOnUnitActiveSec=30min'
-  unit backup backup $'OnCalendar=*-*-* 19:10:00\nPersistent=true'
+  unit backup night $'OnCalendar=*-*-* 19:10:00\nPersistent=true'
   unit update "update auto" $'OnCalendar=*-*-* 01,07,13,19:30:00\nRandomizedDelaySec=1h\nPersistent=true'
   systemctl daemon-reload
   systemctl enable --now ev-connect.timer ev-tick.timer ev-backup.timer
@@ -151,13 +233,12 @@ set_extra() {   # ev set NAME=VALUE ...: optional settings, kept across re-insta
 case "${1:-status}" in
   install) h=$(git -C "$SRC" rev-parse HEAD); build "$h"; start "$h"; healthy ;;
   update)  update "${2:-}" ;;
-  timers)  timers ;;
-  refresh) install -m 755 "$SRC/scripts/setup/ev" /usr/local/bin/ev; timers
-           if systemctl is-enabled -q ev-update.timer; then say "done: looks for a new version 4 times a day, never during a drive"
-           else say "done: automatic updates stay off"; fi ;;
+  timers)  timers; [ -f "$DATA/update.json" ] || tell update.json ready "" ;;
+  refresh) refresh ;;
+  night)   night ;;
   set)     shift; set_extra "$@" ;;
   backup)  backup; say "saved in $DATA/backups" ;;
-  connect) connect ;;
+  connect) asked; connect ;;   # every minute
   tick)    key_curl -o /dev/null "$LOCAL/api/sync" || true ;;
   restart) docker restart "$NAME" >/dev/null; healthy && say "running" ;;
   logs)    docker logs --tail 80 "$NAME" ;;

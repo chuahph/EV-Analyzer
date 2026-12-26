@@ -8,10 +8,12 @@ connect`` sends the car its settings as soon as the key is approved.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlencode
 
 import httpx
@@ -42,8 +44,12 @@ def _state_dir() -> Path:
 
 def _connect() -> dict:
     """What the box last said about sending the car its settings."""
+    return _told("connect.json")
+
+
+def _told(name: str) -> dict:
     try:
-        d = json.loads((_state_dir() / "connect.json").read_text())
+        d = json.loads((_state_dir() / name).read_text())
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -170,6 +176,48 @@ def setup_connect() -> JSONResponse:
     except OSError:
         return JSONResponse({"ok": False}, status_code=500)
     return JSONResponse({"ok": True})
+
+
+_SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+_TOOLS = ("setup/ev", "telemetry/02-configure-vehicle.sh", "telemetry/bridge.py")
+
+
+def tools_new(told: dict) -> bool:
+    """The server's own tools differ from the ones that came with this version
+    (scripts/setup/ev, tools_id). Those run as root, so the nightly update
+    leaves them alone, and they wait for a tap on Update now."""
+    try:
+        mine = hashlib.sha256(b"".join((_SCRIPTS / t).read_bytes() for t in _TOOLS)).hexdigest()[:16]
+    except OSError:
+        return False
+    return bool(told.get("tools")) and told["tools"] != mine
+
+
+@router.get("/api/server")
+def server_status(session: Session = Depends(get_session)) -> dict:
+    """What the box last said. can: it knows the buttons (it writes update.json
+    once its own tools are new enough)."""
+    told = _told("update.json") if enabled() else {}
+    return {"can": bool(told), "state": told.get("state"), "text": told.get("text"),
+            "at": told.get("at"), "waiting": enabled() and (_state_dir() / "update.request").exists(),
+            "tools_new": tools_new(told), "driving": bool(told) and driving(session)}
+
+
+@router.post("/api/server/{what}")
+def server_ask(what: Literal["update", "restart", "reboot"], anyway: bool = False,
+               session: Session = Depends(get_session)) -> JSONResponse:
+    """Ask the box to update, or to restart the app or itself. It looks for this
+    every minute, and takes one of these words and nothing else: an update only
+    ever fetches the branch it already follows. During a drive only with anyway."""
+    if not enabled() or not _told("update.json"):
+        return JSONResponse({"ok": False, "why": "not set up"}, status_code=404)
+    if not anyway and driving(session):
+        return JSONResponse({"ok": False, "why": "driving"}, status_code=409)
+    try:
+        (_state_dir() / "update.request").write_text("update-anyway" if anyway and what == "update" else what)
+    except OSError:
+        return JSONResponse({"ok": False, "why": "not saved"}, status_code=500)
+    return JSONResponse({"ok": True, "at": int(time.time())})
 
 
 def sign_in_failed(path: str, detail: object) -> RedirectResponse | None:

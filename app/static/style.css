@@ -513,6 +513,11 @@ body.view-home > footer { display: none; }
 }
 .home-foot .clock.build { position: static; opacity: .9; }
 .home-foot .clock.build:empty { display: none; }
+.server-box { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 10px 0; }
+.server-box.hidden { display: none; }
+.server-box .btn { min-height: 44px; padding: 8px 14px; }
+#server-say { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--muted); text-align: center; }
+#server-say:empty { display: none; }
 .home-foot-app { margin: 4px 0 0; color: var(--muted); font-size: 11px; letter-spacing: .5px; }
 .home-foot-note { margin: 2px 0 0; color: var(--muted); font-size: 10px; opacity: .7; }
 
