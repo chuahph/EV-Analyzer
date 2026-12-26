@@ -10250,6 +10250,10 @@ def test_the_page_stamps_its_assets_with_the_build_it_was_served_from():
         assert v
         assert f'src="/static/app.js?v={v}"' in body
         assert f'href="/static/style.css?v={v}"' in body
+        # The phone keeps these by address: one without its build would be
+        # served from another build than the page.
+        for f in ("analysis", "importer"):
+            assert f'src="/static/{f}.js?v={v}"' in body
         # Nothing unversioned left to be served from a stale cache.
         assert 'src="/static/app.js"' not in body
         assert 'href="/static/style.css"' not in body

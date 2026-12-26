@@ -251,6 +251,21 @@ function glChargeBy(p) {
     tone: days <= 1 ? "red" : days <= 3 ? "amber" : "green",
   };
 }
+// A request given up on after ms: on a signal too weak to answer, one can hang
+// for a minute without failing.
+async function fetchIn(url, opt, ms) {
+  const ctl = new AbortController(), limit = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { ...opt, signal: ctl.signal });
+    return { ok: r.ok, status: r.status, kept: r.headers.has("x-ev-kept"), body: await r.text() };
+  } finally { clearTimeout(limit); }
+}
+// Its JSON, or an error for anything but an answer that is fine.
+async function jsonIn(url, ms) {
+  const r = await fetchIn(url, { credentials: "same-origin" }, ms);
+  if (!r.ok) throw Object.assign(new Error(url), { status: r.status });
+  return JSON.parse(r.body);
+}
 // ---- Where I parked: a phone photo of the spot (bay, level, pillar) ----
 // Tesla gives no camera images to outside apps, so it is the phone's: one tap
 // opens the camera, the photo is shrunk here and saved with where the car
@@ -445,6 +460,35 @@ const spotQ = {
   async has(id) { return !!(await this.run("readonly", (st) => st.getKey(id))); },
   async del(id) { const r = await this.run("readwrite", (st) => st.delete(id)); this._n(-1); return r; },
 };
+// The newest photo stays on this phone, sent or not: coming back to the car
+// underground, with no signal, is just when it is looked for.
+// {blob, at (ms), lat, lon, odo, id (once on the server), qid}
+const spotPhone = {
+  async _run(mode, fn) {
+    const d = await new Promise((ok, no) => {
+      const r = indexedDB.open("spotNewest", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("p");
+      r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+    });
+    try {
+      return await new Promise((ok, no) => { const t = d.transaction("p", mode), r = fn(t.objectStore("p")); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error); });
+    } finally { d.close(); }
+  },
+  async get() { try { return (await this._run("readonly", (s) => s.get("last"))) || null; } catch (_) { return null; } },
+  async put(v) { try { await this._run("readwrite", (s) => s.put(v, "last")); } catch (_) { /* no room, private mode */ } },
+  async drop(rec) { const v = await this.get(); if (v && ((rec.id != null && v.id === rec.id) || (rec.qid != null && v.qid === rec.qid))) try { await this._run("readwrite", (s) => s.delete("last")); } catch (_) { /* gone */ } },
+  // As the server lists a photo. Its time is the phone's own.
+  async entry() {
+    const v = await this.get();
+    if (!v || !v.blob) return null;
+    const d = new Date(v.at), n = (x) => String(x).padStart(2, "0");
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = URL.createObjectURL(v.blob);
+    return { id: v.id != null ? v.id : 0, phone: true, sent: v.id != null, url: this.url, odo_km: v.odo,
+      ts: `${d.getFullYear()}-${n(d.getMonth() + 1)}-${n(d.getDate())}T${n(d.getHours())}:${n(d.getMinutes())}:${n(d.getSeconds())}`,
+      ...(v.lat != null && v.lon != null ? { coords: `${v.lat}, ${v.lon}`, coords_from: "car-last" } : {}) };
+  },
+};
 let spotFlushing = false;
 async function spotFlush() {
   if (spotFlushing || STATIC_MODE || !window.indexedDB) return;
@@ -454,7 +498,7 @@ async function spotFlush() {
     try { dels = JSON.parse(localStorage.getItem("spotDelLater") || "[]"); } catch (_) { /* private mode */ }
     for (const id of dels.slice()) {
       let r;
-      try { r = await spotFetch(`/api/park-photo/${id}`, { method: "DELETE" }, 15000); } catch (_) { break; }
+      try { r = await fetchIn(`/api/park-photo/${id}`, { method: "DELETE" }, 15000); } catch (_) { break; }
       if (r.ok || r.status === 404) {
         dels = dels.filter((x) => x !== id);
         try { localStorage.setItem("spotDelLater", JSON.stringify(dels)); } catch (_) { /* private mode */ }
@@ -462,6 +506,7 @@ async function spotFlush() {
     }
     const recs = spotQ.waiting() ? await spotQ.all() : [];
     for (const r of recs || []) {
+      if (spotKeeping) break;
       if (spotSending.has(r.id)) continue;
       if ((await spotSend(r.id, r.blob, r.meta, true)).went === "no") break;
     }
@@ -474,27 +519,19 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 setInterval(() => spotFlush(), 30000);
 setTimeout(() => spotFlush(), 5000);
 
-// A request given up on after ms: on a signal too weak to answer, one can hang
-// for a minute without failing.
-async function spotFetch(url, opt, ms) {
-  const ctl = new AbortController(), limit = setTimeout(() => ctl.abort(), ms);
-  try {
-    const r = await fetch(url, { ...opt, signal: ctl.signal });
-    return { ok: r.ok, status: r.status, body: await r.text() };
-  } finally { clearTimeout(limit); }
-}
 // Sends a photo kept on the phone (qid; null when it could not be kept).
 // went: "yes", "refused" (not a photo; dropped) or "no" (still on the phone,
 // tried again by spotFlush; the server knows a photo it has had already).
 const SPOT_SEND_MS = 60000, SPOT_SEND_WAIT_MS = 2000;
 const spotSending = new Set();
+let spotKeeping = 0;   // being put in the queue: spotUpload sends it itself
 async function spotSend(qid, blob, meta, kept) {
   if (qid != null) spotSending.add(qid);
   try {
     const fd = new FormData();
     fd.append("file", blob, "spot.jpg");
     let res;
-    try { res = await spotFetch(`/api/park-photo${spotQuery(meta, kept)}`, { method: "POST", body: fd }, SPOT_SEND_MS); } catch (_) { return { went: "no", why: "no signal" }; }
+    try { res = await fetchIn(`/api/park-photo${spotQuery(meta, kept)}`, { method: "POST", body: fd }, SPOT_SEND_MS); } catch (_) { return { went: "no", why: "no signal" }; }
     if (!res.ok) {
       // Only what no later try can mend: signed out (401) keeps the photo.
       if (![400, 413, 415, 422].includes(res.status)) return { went: "no", why: `server answered ${res.status}` };
@@ -506,6 +543,8 @@ async function spotSend(qid, blob, meta, kept) {
       // Deleted (or retaken) while it was being sent: not wanted there either.
       if (!(await spotQ.has(qid))) { spotRemove({ id: p.id }); return { went: "yes", saved: p, gone: true }; }
       await spotQ.del(qid);
+      const ph = await spotPhone.get();
+      if (ph && ph.qid === qid) await spotPhone.put({ ...ph, id: p.id, qid: null });
       // Now on the server: a short stop found later, or a Retake, deletes it there.
       const la = spotLastAuto(), run = spotAuto.run;
       if (la && la.qid === qid) spotLastAuto({ ...la, qid: null, id: p.id });
@@ -531,10 +570,13 @@ async function spotUpload(file, auto, meta) {
   try {
     const blob = auto ? file : await spotShrink(file);
     let qid = null;
+    spotKeeping++;
     if (window.indexedDB) {
       try { qid = await Promise.race([spotQ.add({ blob, meta: m }), new Promise((r) => setTimeout(r, 3000, null))]); } catch (_) { /* no room, private mode: sent directly */ }
     }
+    await Promise.race([spotPhone.put({ blob, at: m.taken * 1000, lat: m.lat, lon: m.lon, odo: m.odo, id: null, qid }), new Promise((r) => setTimeout(r, 1500))]);
     const sent = spotSend(qid, blob, m, false);
+    spotKeeping--;
     const r = qid == null ? await sent : await Promise.race([sent, new Promise((ok) => setTimeout(ok, SPOT_SEND_WAIT_MS, null))]);
     if (r && r.went === "yes") return done("Spot saved ✓", r.saved);
     if (r && (r.went === "refused" || qid == null)) return done("Photo not saved: " + String(r.why).slice(0, 60), null);
@@ -549,8 +591,10 @@ async function spotOpen(id) {
   m.classList.remove("hidden");
   const show = m.querySelector("#spot-show"), grid = m.querySelector("#spot-grid");
   show.innerHTML = '<p class="modal-sub">Loading…</p>'; grid.innerHTML = "";
-  let list = [];
-  try { list = (await (await fetch("/api/park-photos")).json()).photos || []; } catch (_) { /* shown below */ }
+  const turn = (spotOpen.n = (spotOpen.n || 0) + 1);
+  const mine = await spotPhone.entry();
+  let list = mine ? [mine] : [], off = false;
+  m._spotShown = false;
   const draw = (pid) => {
     if (pid === "now" || !list.length) {
       show.innerHTML = `<p class="modal-sub"><b>No photo of where the car is now.</b>${list.length ? " Earlier ones below." : ""}</p>
@@ -560,12 +604,12 @@ async function spotOpen(id) {
         list.map((x) => `<button type="button" class="spot-th" data-spot-pick="${x.id}"><img src="${x.url}" loading="lazy" alt=""><span>${h(spotAgo(x.ts))}</span></button>`).join("") + "</div>" : "";
       return;
     }
-    const p = list.find((x) => x.id === +pid) || list[0];
+    const p = (pid != null && list.find((x) => x.id === +pid)) || list[0];
     const map = p.coords ? `<a class="btn" target="_blank" rel="noopener" href="https://maps.google.com/?q=${encodeURIComponent(p.coords)}">📍 Map</a>` : "";
     const from = { car: "the car's location", "car-last": "the car's last location before the signal went", phone: "the phone's location", trip: "where the last trip ended" }[p.coords_from] || "";
     show.innerHTML = `<img class="spot-big" src="${p.url}" alt="Parking spot photo">
       <p class="modal-sub"><b>${h(spotTime(p.ts))}</b>${p.place ? " · " + h(p.place) : ""}${p.drive_id != null ? ` · after trip #${p.drive_id}` : ""}<br>
-      ${p.odo_km != null ? `Odometer ${fmt(p.odo_km, 1, true)} km` : ""}${p.soc != null ? ` · battery ${fmt(p.soc)}%` : ""}${from ? ` · place from ${from}` : ""}</p>
+      ${p.odo_km != null ? `Odometer ${fmt(p.odo_km, 1, true)} km` : ""}${p.soc != null ? ` · battery ${fmt(p.soc)}%` : ""}${from ? ` · place from ${from}` : ""}${p.phone && !p.sent ? "<br>On this phone; it uploads once there is signal." : ""}${off ? "<br>No connection: only the newest photo is on this phone." : ""}</p>
       <div class="modal-actions">${map}<button type="button" class="btn" data-spot-take>📷 New photo</button>
       <button type="button" class="btn btn-danger" data-spot-del="${p.id}">Delete</button></div>
       ${spotAutoToggle()}`;
@@ -573,7 +617,22 @@ async function spotOpen(id) {
       list.map((x) => `<button type="button" class="spot-th${x.id === p.id ? " on" : ""}" data-spot-pick="${x.id}"><img src="${x.url}" loading="lazy" alt=""><span>${h(spotAgo(x.ts))}</span></button>`).join("") + "</div>" : "";
   };
   m._spotDraw = draw;
-  draw(id);
+  // The phone's own at once, when it is the one asked for or the newest.
+  const first = mine && (id == null || id === "now" ? !mine.sent : +id === mine.id);
+  if (first) draw(mine.id);
+  else if (mine) setTimeout(() => { if (turn === spotOpen.n && !m._spotShown) { off = true; draw(mine.id); off = false; } }, 1200);
+  try {
+    const got = (await jsonIn("/api/park-photos", 8000)).photos || [];
+    if (turn !== spotOpen.n) return;
+    // Not on the server any more: deleted there or from another phone.
+    if (mine && mine.sent && !got.some((x) => x.id === mine.id)) spotPhone.drop({ id: mine.id });
+    list = mine && !mine.sent ? [mine, ...got] : got;
+  } catch (_) { off = true; }
+  if (turn !== spotOpen.n) return;
+  m._spotShown = true;
+  // Asked for one that is not here, or for "now" with no signal to tell: the
+  // newest on the phone, better than nothing.
+  draw(first ? mine.id : off && mine ? mine.id : id);
 }
 // ---- Auto Spot: the photo taken by itself on parking ----
 // Once the car has been driven and then sits in P (P only: never a stop in
@@ -673,10 +732,11 @@ function spotDelLater(id) {
 // (id; with no signal, done later by spotFlush).
 async function spotRemove(rec) {
   if (!rec) return;
+  await spotPhone.drop(rec);
   if (rec.qid != null) { try { await spotQ.del(rec.qid); } catch (_) { /* gone already */ } }
   if (rec.id != null) {
     try {
-      const r = await spotFetch(`/api/park-photo/${rec.id}`, { method: "DELETE" }, 15000);
+      const r = await fetchIn(`/api/park-photo/${rec.id}`, { method: "DELETE" }, 15000);
       if (!r.ok && r.status !== 404) spotDelLater(rec.id);
     } catch (_) { spotDelLater(rec.id); }
   }
@@ -1404,6 +1464,7 @@ document.addEventListener("click", async (e) => {
     if (what === "now") { if (run && run.now) run.now("tapped"); return; }
     if (what === "go") { spotAutoStop(); spotAutoRun(true); return; }
     if ((what === "retake" || what === "delete") && run && run.qid != null) {
+      spotPhone.drop({ qid: run.qid });
       try { await spotQ.del(run.qid); } catch (_) { /* gone already */ }
       run.qid = null;
     }
@@ -1438,8 +1499,11 @@ document.addEventListener("click", async (e) => {
   if (del) {
     if (!confirm("Delete this spot photo?")) return;
     const id = +del.dataset.spotDel;
-    const res = await fetch(`/api/park-photo/${id}`, { method: "DELETE" });
-    if (res.ok && lastData) {
+    if (!id) {                                     // still only on this phone
+      const v = await spotPhone.get();
+      if (v && v.qid != null) await spotRemove({ qid: v.qid });
+    } else await spotRemove({ id });               // with no signal, done later
+    if (id && lastData) {
       if (lastData.park_spot && lastData.park_spot.id === id) lastData.park_spot = null;
       const byTrip = lastData.park_photos_by_trip || {};
       Object.keys(byTrip).forEach((k) => { if (byTrip[k] === id) delete byTrip[k]; });
@@ -1557,12 +1621,16 @@ function showCar() {
 async function openCar(vin) {
   wantVin = vin || null;
   if (!STATIC_MODE && vin) {
+    // The car opened last is the server's active one already: not waited for.
+    let was = null;
+    try { was = localStorage.getItem("openedVin"); localStorage.setItem("openedVin", vin); } catch (_) { /* private mode */ }
     try {
-      await fetch("/api/active-vehicle", {
+      const told = fetchIn("/api/active-vehicle", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ vin }),
-      });
+      }, 6000);
+      if (was !== vin) await told; else told.catch(() => {});
     } catch (_) { /* ignore; load() reflects the active car anyway */ }
   }
   showCar();
@@ -1764,7 +1832,7 @@ async function carPicSend(method, path, body) {
   const btns = [...document.querySelectorAll("#carpic-modal .btn")], was = btns.map((b) => b.disabled);
   btns.forEach((b) => { b.disabled = true; });
   try {
-    const r = await fetch(`/api/car-photo${path}`, { method, body });
+    const r = await fetchIn(`/api/car-photo${path}`, { method, body }, 60000);
     if (!r.ok) throw new Error();
     closeModal("carpic-modal");
     renderHome();
@@ -1864,22 +1932,24 @@ function carCard(car) {
 
 // Populate the landing page: app version/clock (handled by the clock/build
 // tickers) plus a card per car, and reveal Unlink only when a car is linked.
+let homeAgain = 0;
 async function renderHome() {
   const cars = document.getElementById("home-cars");
-  let list = [], mode = "demo";
+  let list = [], mode = "demo", failed = false;
+  clearTimeout(homeAgain);
   if (STATIC_MODE) {
     const ds = importedDataset() || (await demoDataset());
     mode = ds.source === "imported" ? "imported" : "demo";
     list = [{ vin: "", name: mode === "imported" ? "Imported data" : "Demo car", model: "" }];
   } else {
     try {
-      const health = await (await fetch("/api/health")).json();
-      mode = health.mode;
-      setBuildInfo(health.build);
-      const vs = await (await fetch("/api/vehicles")).json();
+      const [health, vs] = await Promise.all([fetchIn("/api/health", {}, 12000), jsonIn("/api/vehicles", 12000)]);
+      const hb = JSON.parse(health.body);
+      mode = hb.mode;
+      if (!health.kept) setBuildInfo(hb.build);   // a kept copy names an older build
       const real = (vs || []).filter((v) => !/^(DEMO|IMPORT)/.test(v.vin));
       list = (mode === "live" && real.length) ? real : (vs || []);
-    } catch (_) { list = []; }
+    } catch (_) { list = []; failed = true; }
   }
   const badge = document.getElementById("home-badge");
   if (badge) { badge.textContent = mode; badge.className = "badge " + mode; }
@@ -1893,11 +1963,16 @@ async function renderHome() {
   tiles.forEach((b) => b.classList.remove("ha-wide"));
   if (tiles.length % 2 === 1) tiles[tiles.length - 1].classList.add("ha-wide");
 
+  // No answer is not "no car": what is shown stays, and it is asked again.
+  if (failed) {
+    homeAgain = setTimeout(() => { if (document.body.classList.contains("view-home")) renderHome(); }, 5000);
+    if (cars.querySelector(".car-card")) return;
+  }
   cars.innerHTML = "";
   if (!list.length) {
     const p = document.createElement("p");
     p.className = "home-empty";
-    p.textContent = "No car yet — link your Tesla account or load a data export below to begin.";
+    p.textContent = failed ? "No connection to your server. Trying again…" : "No car yet — link your Tesla account or load a data export below to begin.";
     cars.appendChild(p);
     return;
   }
@@ -1916,7 +1991,7 @@ async function homeLive() {
     const txt = card.querySelector(".cl-txt"), dot = card.querySelector(".cl-dot");
     const bat = card.querySelector(".cl-bat");
     try {
-      const L = await (await fetch("/api/live?vin=" + encodeURIComponent(card.dataset.vin))).json();
+      const L = await jsonIn("/api/live?vin=" + encodeURIComponent(card.dataset.vin), 8000);
       const nw = L.now;
       if (!nw) { txt.textContent = "no live data yet"; dot.className = "cl-dot"; bat.hidden = true; continue; }
       const lvl = nw.battery_level ?? nw.soc;
@@ -5801,7 +5876,7 @@ async function load() {
       // With no connection the service worker answers with the last copy it
       // kept, which looked like today's figures: its own date tells.
       const at = Date.parse(res.headers.get("date") || "");
-      if (at && Date.now() - at > 10 * 60000) staleAt = at;
+      if (res.headers.has("x-ev-kept") || (at && Date.now() - at > 10 * 60000)) staleAt = at || Date.now();
       // The summary is what settles and saves a trip that ended out of
       // signal, so anything that must cover the same trips (the driving
       // matrix) reads after it, and again whenever the trips it saw change.
@@ -5811,9 +5886,9 @@ async function load() {
         sig: [drv.total_drives, drv.total_energy_kwh, bal.used_kwh, bal.vampire_kwh].join("|")}}));
       // Only the badge and the build line: never a reason to show no figures.
       try {
-        const health = await (await fetch("/api/health", { signal: ctl.signal })).json();
+        const hr = await fetch("/api/health", { signal: ctl.signal }), health = await hr.json();
         mode = health.mode;
-        setBuildInfo(health.build);
+        if (!hr.headers.has("x-ev-kept")) setBuildInfo(health.build);
       } catch (_) { mode = document.getElementById("mode-badge").textContent.trim() || "live"; }
     }
     if (seq !== loadSeq) return;
@@ -5905,7 +5980,10 @@ async function load() {
     ]) {
       try { draw(); } catch (err) { broken.push(what); console.error("render " + what, err); }
     }
-    if (staleAt) loadNote(`No connection: figures from ${footerDateFmt.format(staleAt)} ${hhmm(new Date(staleAt))}`, true);
+    if (staleAt) {
+      loadNote(`${navigator.onLine === false ? "No connection" : "Weak or no connection"}: figures from ${footerDateFmt.format(staleAt)} ${hhmm(new Date(staleAt))}`, true);
+      setTimeout(() => { if (seq === loadSeq && !document.hidden && !document.body.classList.contains("view-home")) load(); }, 30000);
+    }
     else loadNote(broken.length ? `Could not draw: ${broken.join(", ")}` : "", broken.length > 0);
 
     const now = new Date();
@@ -6013,8 +6091,10 @@ if (window.BUILD_INFO) setBuildInfo(window.BUILD_INFO);
 // nothing answers. Followed until it says how it went.
 const SERVER_GIVEUP_MS = 15 * 60000;
 async function serverCall(path, post) {
-  const r = await fetch("/api/server" + path, { method: post ? "POST" : "GET", cache: "no-store" });
-  return { code: r.status, body: await r.json().catch(() => ({})) };
+  const r = await fetchIn("/api/server" + path, { method: post ? "POST" : "GET", cache: "no-store" }, 10000);
+  let body = {};
+  try { body = JSON.parse(r.body); } catch (_) { /* an error page: restarting */ }
+  return { code: r.status, body };
 }
 let serverBusy = false, serverLooked = 0;
 const serverSay = (t) => document.querySelectorAll("[data-server-say]").forEach((e) => { e.textContent = t; });
@@ -7004,8 +7084,11 @@ async function glLivePoll() {
     || Date.now() - Math.max(glLiveState.esLast || 0, glLiveState.esOpened || 0) > 20000;
   if (quiet) {
     try {
-      const r = await fetch("/api/live?view=1&" + q, { credentials: "same-origin" });
-      if (r.ok) glLiveApply(await r.json());
+      const asked = Date.now();
+      glLiveApply(await jsonIn("/api/live?view=1&" + q, 8000));
+      // The server answers, yet the stream has been silent for 45 s: it hangs on
+      // a connection that is gone. Opened anew.
+      if (glLiveState.es === live && live && asked - Math.max(glLiveState.esLast || 0, glLiveState.esOpened || 0) > 45000) { live.close(); glLiveState.es = null; }
     } catch (_) { /* offline: try again shortly */ }
   }
   glLiveState.timer = setTimeout(glLivePoll, 1000);

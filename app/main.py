@@ -485,7 +485,11 @@ def index(request: Request) -> Response:
             .replace('href="/static/style.css"',
                      f'href="/static/style.css?v={ASSET_VERSION}"')
             .replace('src="/static/app.js"',
-                     f'src="/static/app.js?v={ASSET_VERSION}"'))
+                     f'src="/static/app.js?v={ASSET_VERSION}"')
+            .replace('src="/static/analysis.js"',
+                     f'src="/static/analysis.js?v={ASSET_VERSION}"')
+            .replace('src="/static/importer.js"',
+                     f'src="/static/importer.js?v={ASSET_VERSION}"'))
     # Also handed to the page directly, so setBuildInfo knows the build its own
     # CODE came from rather than only the one the server is on now. Those are
     # different questions — see setBuildInfo — and this is the only place that
