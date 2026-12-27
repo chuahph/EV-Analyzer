@@ -6442,7 +6442,7 @@ function glDial({ value, min, max, step, bands = [], mark = null, centre, unit, 
     <path d="M30 62 A78 78 0 0 1 170 62" fill="none" stroke="#fff" stroke-opacity=".06" stroke-width="10"/>
     <path d="${arc(min, max, 87)}" fill="none" stroke="#05070a" stroke-width="7"/>
     <g filter="url(#${uid}-glow)">${bandArcs}</g>${ticks}${markLine}${needle}
-    <text x="100" y="140" text-anchor="middle" font-size="26" font-weight="760" fill="var(--text)">${h(centre)}</text>
+    <text class="gl-dial-c" x="100" y="140" text-anchor="middle" font-size="26" font-weight="760" fill="var(--text)">${h(centre)}</text>
     <text x="100" y="156" text-anchor="middle" font-size="10" fill="var(--muted)">${h(unit || "")}</text>
     ${sub ? `<text x="100" y="171" text-anchor="middle" font-size="10" font-weight="650" fill="${sub.colour || "var(--muted)"}">${h(sub.text)}</text>` : ""}
   </svg>`;
@@ -6665,7 +6665,7 @@ function glEffTrace(hist, rated) {
   }
   const shown = pts.filter((p) => p.w != null);
   const head = (now) => `<div class="gl-trace-h"><span>Wh/km<i data-opt="1"> · last 3 min</i></span>
-      <span>${now != null ? `<strong class="${now > R ? "warn" : "good"}">${n(now)}</strong><i data-opt="2"> now</i> · ` : ""}<i data-opt="3">rated </i>${n(R)}</span></div>`;
+      <span>${now != null ? `<strong class="lv ${now > R ? "warn" : "good"}">${n(now)}</strong><i data-opt="2"> now</i> · ` : ""}<i data-opt="3">rated </i>${n(R)}</span></div>`;
   if (shown.length < 2) {
     return `<div class="gl-trace">${head(null)}<div class="gl-trace-wait">building the trace…</div></div>`;
   }
@@ -6992,26 +6992,49 @@ function glLiveApply(L) {
 // so a quiet stream mid-drive means the screen is behind, not that nothing
 // changed. Checked every second between frames: past GL_STALE_S the speed
 // greys and a chip says so, until readings catch up.
-const GL_STALE_S = 5;
+// Standing still it is given GL_STILL_S: little changes then. Past that it is
+// lost signal too (the car went quiet braking into a car park).
+// The phone hears the server every 15 s at least; nothing for GL_PHONE_S with
+// the page on screen is the phone's own signal, not the car's.
+const GL_STALE_S = 5, GL_STILL_S = 30, GL_PHONE_S = 20;
+const glStale = { since: 0, text: "" };
+function glAge() {
+  const nw = glLiveState.data && glLiveState.data.now;
+  return !nw || nw.age_sec == null ? null : nw.age_sec + (Date.now() - (glLiveState.recvAt || Date.now())) / 1000;
+}
+// Marks a figure of this moment (power, Wh/km now) by its label: greyed with
+// the speed once readings run late, where the drive's own totals stay.
+const glNow = (label) => (/kW$|kW now$|Wh\/km now$/.test(label) ? " lv" : "");
+const glAgo = (s) => (s < 120 ? `${Math.round(s)}s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
+function glStatusText() {
+  const L = glLiveState.data, age = glAge();
+  if (!L) return "connecting…";
+  if (!L.trip) return "parked · no drive in progress";
+  return age == null ? "drive open" : age < 120 ? `live · updated ${glAgo(age)} ago` : `drive open · last heard ${glAgo(age)} ago`;
+}
 setInterval(() => {
-  const L = glLiveState.data, nw = L && L.now;
   if (document.hidden) return;
-  // Not while stopped: a car standing still with nothing changing sends
-  // nothing, which is not a weak signal.
-  const live = glanceTab === "live" && glanceVisible() && L && L.driving && nw && nw.age_sec != null
-    && !(nw.speed_kmh === 0 || nw.brake === true);
-  const age = live ? nw.age_sec + (Date.now() - (glLiveState.recvAt || Date.now())) / 1000 : 0;
-  const stale = !!live && age > GL_STALE_S;
+  const L = glLiveState.data, nw = L && L.now, t = Date.now(), shown = glanceTab === "live" && glanceVisible();
+  if (!shown) glStale.since = 0; else if (!glStale.since) glStale.since = t;
+  const live = shown && L && L.driving && nw && nw.age_sec != null, age = live ? glAge() : 0;
+  const stale = !!live && age > (nw.speed_kmh === 0 || nw.brake === true ? GL_STILL_S : GL_STALE_S);
+  if (stale) {
+    const phone = navigator.onLine === false || (t - Math.max(glLiveState.recvAt || 0, glStale.since)) / 1000 > GL_PHONE_S;
+    glStale.text = phone ? "Phone Has No Signal" : age < 60 ? "Car Signal Weak · Catching Up" : `No Car Signal · ${glAgo(age)}`;
+    const chip = document.querySelector(".glance .gl-stalechip");
+    if (chip && chip.textContent !== glStale.text) chip.textContent = glStale.text;
+  }
   if (stale !== document.body.classList.contains("gl-stale")) {
     document.body.classList.toggle("gl-stale", stale);
     glFootFit(document);
   }
   // The "updated Ns ago" line keeps counting between frames too.
-  if (live && age < 120) {
-    const el = document.querySelector(".glance .gl-live");
-    const txt = el && el.lastChild;
-    if (txt && txt.nodeType === 3) txt.textContent = `live · updated ${Math.round(age)}s ago`;
+  if (live) {
+    const el = document.querySelector(".glance .gl-live"), txt = el && el.lastChild;
+    if (txt && txt.nodeType === 3 && txt.textContent !== glStatusText()) txt.textContent = glStatusText();
   }
+  // Nothing comes in, but the clock, the arrival time and the rest still move.
+  if (shown && L && t - glDrawLast > 10000) glLiveDraw();
 }, 1000);
 
 // Frames can arrive several times a second; one redraw serves them all, at
@@ -7169,8 +7192,8 @@ function glKeyBar(c) {
     t && t.regen_kwh != null && ![2, 5, 8].includes(c.skin) ? `<span class="gl-kb gl-opt"><em>Regen</em><b>${c.n(t.regen_kwh, 2)} kWh</b></span>` : "",
     // In the Regen chip's place on those designs: what this drive has cost
     // so far, which none of them shows anywhere else.
-    t && t.energy_kwh != null && c.costRate != null && [2, 5, 8].includes(c.skin)
-      ? `<span class="gl-kb gl-opt"><em>Cost</em><b>${c.h(c.cur)} ${c.n(t.energy_kwh * c.costRate, 2, true)}</b></span>` : "",
+    t && t.energy_kwh != null && glCost(t.energy_kwh) != null && [2, 5, 8].includes(c.skin)
+      ? `<span class="gl-kb gl-opt"><em>Cost</em><b>${glCostText(t.energy_kwh) === "free" ? "free" : `${c.h(c.cur)} ${glCostText(t.energy_kwh)}`}</b></span>` : "",
     // Parked: charging now, else when the car last charged and to what.
     !t && nw.charging ? `<span class="gl-kb gl-opt"><em>Charging</em><b>${nw.power_kw != null ? c.n(Math.abs(nw.power_kw), 1) + " kW" : "now"}</b></span>` : "",
     !t && !nw.charging ? glLastChargeChip(c) : "",
@@ -7356,6 +7379,31 @@ function glGauge3D(spd, col, nw, odo, needle) {
 }
 
 // c: { t, nw, spd, kw, tw, pct, odo, range, rated, lt, hist, regen, usedPct, h, n }
+// What kWh of this drive cost, after the first `from` of them: each from the
+// charge it came out of, as the saved trip will be priced (layered_trip_costs
+// on the server). By the last charge alone, a drive read RM 0.00 all the way
+// when that charge was a small free one. Null with no charge to go by.
+function glCost(kwh, from = 0) {
+  if (kwh == null || !(kwh >= 0) || !lastData) return null;
+  const lc = lastData.last_charge || {};
+  const last = lc.cost != null && lc.energy_added_kwh > 0 ? lc.cost / lc.energy_added_kwh : null;
+  const left = lastData.energy_left && lastData.energy_left.length ? lastData.energy_left : last != null ? [[last, Infinity]] : [];
+  if (!left.length) return null;
+  let skip = Math.max(0, from), need = kwh, sum = 0, rate = left[0][0];
+  for (const [r, k] of left) {
+    const here = Math.max(0, k - skip);
+    skip = Math.max(0, skip - k);
+    const take = Math.min(here, need);
+    sum += take * r; need -= take; rate = r;
+    if (need <= 1e-9) break;
+  }
+  return sum + need * rate;     // past what is recorded: at the oldest rate known
+}
+// Its text: "free" while all of it came from a free charge.
+function glCostText(kwh, from = 0) {
+  const c = glCost(kwh, from);
+  return c == null ? "—" : c < 0.005 && kwh > 0.05 ? "free" : fmt(c, 2, true);
+}
 // A small line icon for a tile, picked from its label.
 const GL_ICONS = {
   dist: '<path d="M4 18 10 6l4 8 2-4 4 8"/>',
@@ -7492,7 +7540,7 @@ function glAltPage(skin, c) {
   const kwPos = kw == null ? null : Math.max(0, Math.min(100, (kw - kwMin) / (kwMax - kwMin) * 100));
   const bar = `<div class="gl-power-track gl-alt-bar">${kwPos == null ? "" : `<i class="gl-power-fill ${kw < 0 ? "regen" : kw > 60 ? "hard" : ""}"
     style="left:${Math.min(zero, kwPos).toFixed(1)}%;width:${Math.abs(kwPos - zero).toFixed(1)}%"></i>`}<b style="left:${zero.toFixed(1)}%"></b></div>`;
-  const stat = (label, value, tone = "") => `<div class="gl-hud-stat ${tone}${/wh/i.test(label) ? " gl-whkm" : ""}"><span>${glIcon(label)}${label}</span><strong>${value}</strong></div>`;
+  const stat = (label, value, tone = "") => `<div class="gl-hud-stat ${tone}${glNow(label)}${/wh/i.test(label) ? " gl-whkm" : ""}"><span>${glIcon(label)}${label}</span><strong>${value}</strong></div>`;
   const twTone = rated && tw ? (tw > rated ? "warn" : "good") : "";
   const dist = t ? t.distance_km : lt && lt.distance_km;
   const mins = t ? t.duration_min : lt && lt.duration_min;
@@ -7532,7 +7580,7 @@ function glAltPage(skin, c) {
     return `<div class="gl-page gl-alt gl-hud">
       <div class="gl-hud-top"><span class="gl-hud-gear">${gear}</span>${batt}</div>
       <div class="gl-hud-speed" style="color:${col}">${num}<small>km/h</small></div>
-      <div class="gl-hud-pw">${bar}<span>${kw != null && kw < 0 ? "regen " : ""}${kwShown} kW</span></div>
+      <div class="gl-hud-pw">${bar}<span class="lv">${kw != null && kw < 0 ? "regen " : ""}${kwShown} kW</span></div>
       <div class="gl-hud-row">
         ${stat("km", dist != null ? n(dist, 1, true) : "—")}${stat("min", mins != null ? n(mins) : "—")}
         ${stat("avg km/h", avg != null ? n(avg) : "—")}${stat("Wh/km", whk != null ? n(whk, 1, true) : "—", t ? twTone : "")}
@@ -7542,9 +7590,9 @@ function glAltPage(skin, c) {
     const now = c.nowWh;
     return `<div class="gl-page gl-alt gl-en">
       <div class="gl-en-top">
-        <div class="gl-en-big ${kw != null && kw < 0 ? "regen" : ""}"><span>${kw != null && kw < 0 ? (nw.charging ? "Charging" : "Regen") : "Power"}</span>
+        <div class="gl-en-big lv ${kw != null && kw < 0 ? "regen" : ""}"><span>${kw != null && kw < 0 ? (nw.charging ? "Charging" : "Regen") : "Power"}</span>
           <strong>${kwShown}<small>kW</small></strong></div>
-        <div class="gl-en-big ${now != null && rated && now > rated ? "warn" : "good"}"><span>Wh/km now</span>
+        <div class="gl-en-big lv ${now != null && rated && now > rated ? "warn" : "good"}"><span>Wh/km now</span>
           <strong>${now != null ? n(now) : "—"}</strong></div>
         <div class="gl-en-big ${twTone}"><span>Wh/km ${t ? "trip" : "last"}</span><strong>${whk != null ? n(whk, 1, true) : "—"}</strong></div>
         <div class="gl-en-big"><span>Regen</span><strong>${t && t.regen_kwh != null ? n(t.regen_kwh, 2) : "—"}<small>kWh</small></strong></div>
@@ -7553,7 +7601,7 @@ function glAltPage(skin, c) {
       <div class="gl-en-trace">${c.trace}</div>
       <div class="gl-en-bot"><span>Battery <strong>${pct != null ? n(pct, 1, true) : "—"}%</strong></span>
         <span>Est. range <strong>${c.rangeHere != null ? n(c.rangeHere) : c.range != null ? n(c.range) : "—"} km</strong></span>
-        <span>Speed <strong style="color:${col}">${num} km/h</strong></span></div>
+        <span class="lv">Speed <strong style="color:${col}">${num} km/h</strong></span></div>
     </div>`;
   }
   if (skin === 4) {
@@ -7674,7 +7722,7 @@ ${glMapArea("dial", `<div class="gl-map-slot gl-map-mini gl-twin-map" data-map="
     const lens = [1, .78, .6, .84, .52, .7, .9];
     const streak = (mirror) => `<span class="gl-ln-st ${mirror ? "r" : "l"}">${lens.map((f, k) =>
       `<i style="width:${(sp / 160 * 100 * f).toFixed(1)}%;background:linear-gradient(${mirror ? 270 : 90}deg, transparent, ${glSkinColour(Math.max(5, sp * (0.55 + 0.07 * k)))})"></i>`).join("")}</span>`;
-    const cell = (label, value, tone = "") => `<div class="gl-ln-c ${tone}"><span>${label}</span><strong>${value}</strong></div>`;
+    const cell = (label, value, tone = "") => `<div class="gl-ln-c ${tone}${glNow(label)}"><span>${label}</span><strong>${value}</strong></div>`;
     return `<div class="gl-page gl-alt gl-lines">
       <div class="gl-ln-mid">${streak(false)}<div class="gl-ln-num" style="--c:${col}">${num}<small>km/h · ${nw.shift || "P"}</small></div>${streak(true)}</div>
       <div class="gl-ln-row">
@@ -7704,7 +7752,7 @@ ${glMapArea("dial", `<div class="gl-map-slot gl-map-mini gl-twin-map" data-map="
       pLine += `<line x1="${X(pk[i - 1].t)}" y1="${PY(pk[i - 1].kw)}" x2="${X(pk[i].t)}" y2="${PY(pk[i].kw)}" stroke="${pk[i].kw < 0 ? "#2ee86a" : pk[i].kw > 60 ? "#ff8a1f" : "#22d3ee"}" stroke-width="2.2" stroke-linecap="round"/>`;
     }
     const grid = (n2) => Array.from({ length: n2 }, (_, k) => `<line x1="0" x2="${W}" y1="${(k + 1) * H / (n2 + 1)}" y2="${(k + 1) * H / (n2 + 1)}" stroke="#1d2a38" stroke-width=".6" stroke-dasharray="3 4"/>`).join("");
-    const chart = (title, big, unit, body, tone) => `<div class="gl-gr-box"><div class="gl-gr-h"><span>${title}</span><strong style="color:${tone}">${big}<small>${unit}</small></strong></div>
+    const chart = (title, big, unit, body, tone) => `<div class="gl-gr-box"><div class="gl-gr-h"><span>${title}</span><strong class="lv" style="color:${tone}">${big}<small>${unit}</small></strong></div>
       <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${grid(3)}${body}</svg></div>`;
     return `<div class="gl-page gl-alt gl-graph">
       ${chart("Speed · last 3 min", num, "km/h", sLine || '<text x="150" y="50" text-anchor="middle" font-size="9" fill="#6f7f94">building the line…</text>', col)}
@@ -7841,8 +7889,6 @@ function glToGo(o, f) {
   const pctNow = pct ?? now.battery_level ?? now.soc ?? null;
   const pack = lastData && lastData.vehicle && lastData.vehicle.usable_capacity_kwh;
   const estFull = lastData && lastData.battery && lastData.battery.est_full_range_km;
-  const lc = (lastData && lastData.last_charge) || {};
-  const rate = o.costRate ?? (lc.cost != null && lc.energy_added_kwh > 0 ? lc.cost / lc.energy_added_kwh : null);
   const cur = o.cur || (lastData && lastData.currency) || "RM";
   const ap = nav.arrive_pct;
   // Arriving with more than now, the route has a charging stop in it: what
@@ -7859,7 +7905,7 @@ function glToGo(o, f) {
   // is left out, never shown as a dash.
   const had = f;
   f = (val, ...rest) => (val === "—" ? "" : had(val, ...rest));
-  return { now, pctNow, pack, rate, cur, rangeNow, togo: [
+  return { now, pctNow, pack, cur, rangeNow, togo: [
     f(needKwh != null ? n(needKwh, 1, true) : "—", "kWh to go"),
     f(needPct != null ? n(needPct, 1, true) : "—", "% batt to go"),
     // Over a short way the car's % on arrival (to 0.1) is too coarse for this.
@@ -7867,7 +7913,7 @@ function glToGo(o, f) {
     ...(whGo != null && nav.km >= 3 && whGo >= 40 && whGo <= 500 ? [f(n(whGo), "Wh/km to go")] : []),
     f(kmLeft != null ? n(kmLeft) : "—", "km range there", ap != null && ap < 15 ? "warn" : "", "o1"),
     f(spdGo != null ? n(spdGo) : "—", "avg km/h to go", "", "o1"),
-    f(rate != null && needKwh != null ? n(needKwh * rate, 2, true) : "—", `cost to go ${cur}`, "", "o2"),
+    f(glCostText(needKwh, (L.trip && L.trip.energy_kwh) || 0), `cost to go ${cur}`, "", "o2"),
   ].filter(Boolean) };
 }
 
@@ -7878,7 +7924,7 @@ function glNumsView(o, mini, key) {
   const avg = t ? t.avg_speed_kmh : lt && lt.avg_speed_kmh;
   const whk = t ? (tw ?? (lt && lt.wh_per_km)) : lt && lt.wh_per_km;
   const v = (x, dp, fixed) => (x == null ? "—" : n(x, dp, fixed));
-  const fig = (val, unit, tone = "") => `<b class="${tone}">${val}<small>${unit}</small></b>`;
+  const fig = (val, unit, tone = "") => `<b class="${tone}${glNow(unit)}">${val}<small>${unit}</small></b>`;
   const navBlock = nav ? `<div class="gl-nv-nav">
       <em>${h(glNavName(nav.name) || "Navigating")}</em>
       <div class="gl-nv-row">
@@ -7887,7 +7933,7 @@ function glNumsView(o, mini, key) {
         ${nav.arrive_pct != null ? fig(v(nav.arrive_pct), "% on arrival", nav.arrive_pct < 15 ? "warn" : "good") : ""}
       </div>${nav.delay_min >= 1 ? `<span class="gl-nv-delay">+${v(nav.delay_min)} min traffic</span>` : ""}</div>` : "";
   if (!mini) {
-    const { usedPct, costRate, cur, rangeHere, range, odo } = o;
+    const { usedPct, cur, rangeHere, range, odo } = o;
     const kwTxt = kw == null ? "—" : n(Math.abs(kw), 1);
     // Driving: this drive, its own figures only. Parked: the last trip, in
     // full, so no half of the box is from one trip and half blank.
@@ -7902,7 +7948,7 @@ function glNumsView(o, mini, key) {
       fig(v(usedPct, 2, true), "% batt used"),
       fig(v(pct, 1, true), "% batt", pct != null && pct < 20 ? "warn" : ""),
       fig(v(range), "range km"),
-      fig(costRate != null && t.energy_kwh != null ? n(t.energy_kwh * costRate, 2, true) : "—", `cost ${cur || "RM"}`),
+      fig(glCostText(t.energy_kwh), `cost ${cur || "RM"}`),
     ].join("") : lt ? [
       `<em class="gl-nv-th">Last trip<span>${h(lt.route || tripWhen(lt.start_time))}</span></em>`,
       fig(v(lt.distance_km, 1, true), "km"), fig(v(lt.duration_min), "min"), fig(v(lt.avg_speed_kmh), "avg km/h"),
@@ -7924,7 +7970,7 @@ function glNumsView(o, mini, key) {
     const speedF = nw ? `<div class="gl-nv-spd" style="color:${spd != null && spd > 0.5 ? glSkinColour(spd) : "#e8fbff"}">${spd != null ? Math.round(spd) : "—"}<small>km/h</small>
     <span class="gl-mapo-gear">${["P", "R", "N", "D"].map((g) => `<b class="${nw.shift === g ? "on" : ""}">${g}</b>`).join("")}</span></div>` : "";
     // Navigating, the rest of the route under the destination.
-    const go = nav ? glToGo(o, (val, unit, tone = "", cls = "") => `<b class="${tone}${cls ? " " + cls : ""}">${val}<small>${unit}</small></b>`).togo : null;
+    const go = nav ? glToGo(o, (val, unit, tone = "", cls = "") => `<b class="${tone}${cls ? " " + cls : ""}${glNow(unit)}">${val}<small>${unit}</small></b>`).togo : null;
     const side2 = go && go.length ? side.replace(/<\/div>$/, `<div class="gl-nv-go2"><em>Rest of the route</em>${go.join("")}</div></div>`) : side;
     return `${speedF}${side2}<div class="gl-nv-trip gl-nv-full">${full}</div>`;
   }
@@ -7932,11 +7978,11 @@ function glNumsView(o, mini, key) {
   // from the car's own % on arrival and route figures), then this drive's
   // figures the design shows nowhere else. o1 / o2 give way on short screens.
   if (mini && nav) {
-    const f = (val, unit, tone = "", cls = "") => `<b class="${tone}${cls ? " " + cls : ""}">${val}<small>${unit}</small></b>`;
-    const { now, pack, rate, cur, rangeNow, togo } = glToGo(o, f);
+    const f = (val, unit, tone = "", cls = "") => `<b class="${tone}${cls ? " " + cls : ""}${glNow(unit)}">${val}<small>${unit}</small></b>`;
+    const { now, pack, cur, togo } = glToGo(o, f);
     // This drive: only what the design has no other place for.
     const used = o.usedPct ?? (t && pack && t.energy_kwh > 0 ? Math.min(100, t.energy_kwh / pack * 100) : null);
-    const costSoFar = rate != null && t && t.energy_kwh != null ? n(t.energy_kwh * rate, 2, true) : "—";
+    const costSoFar = glCostText(t && t.energy_kwh);
     const kwTxt = kw == null ? "—" : n(Math.abs(kw), 1);
     const kwF = f(kwTxt, kw != null && kw < 0 ? (now.charging ? "charge kW" : "regen kW") : "kW now", kw != null && kw < 0 ? "good" : "");
     const drive = !t ? [] : key === "dial" ? [
@@ -7959,11 +8005,9 @@ function glNumsView(o, mini, key) {
     const pctNow = pct ?? now.battery_level ?? now.soc ?? bal.current_level_pct ?? bal.current_soc_pct ?? null;
     const estFull = lastData && lastData.battery && lastData.battery.est_full_range_km;
     const rangeNow = now.range_km ?? (pctNow != null && estFull ? Math.round(estFull * pctNow / 100) : null);
-    const lc = (lastData && lastData.last_charge) || {};
-    const rate = o.costRate ?? (lc.cost != null && lc.energy_added_kwh > 0 ? lc.cost / lc.energy_added_kwh : null);
     const cur = o.cur || (lastData && lastData.currency) || "RM";
     const src = t || lt;
-    const f = (val, unit, tone = "", cls = "") => `<b class="${tone}${cls ? " " + cls : ""}">${val}<small>${unit}</small></b>`;
+    const f = (val, unit, tone = "", cls = "") => `<b class="${tone}${cls ? " " + cls : ""}${glNow(unit)}">${val}<small>${unit}</small></b>`;
     let head = "", rows = [];
     if (t) {
       const packKwh = lastData && lastData.vehicle && lastData.vehicle.usable_capacity_kwh;
@@ -7975,7 +8019,7 @@ function glNumsView(o, mini, key) {
         // Its own Wh/km only, under a "This drive" heading (no last trip's).
         f(v(tw ?? t.wh_per_km ?? t.driving_wh_per_km, 1, true), "Wh/km"), f(v(t.energy_kwh, 2), "net kWh"),
         f(v(t.regen_kwh, 2), "regen kWh", "good", "o1"), f(v(used, 2, true), "% batt used", "", "o1"),
-        f(rate != null && t.energy_kwh != null ? n(t.energy_kwh * rate, 2, true) : "—", `cost ${cur}`, "", "o2"),
+        f(glCostText(t.energy_kwh), `cost ${cur}`, "", "o2"),
         f(v(now.out_temp), "°C outside", "", "o2"),
       ];
     } else if (lt) {
@@ -8112,10 +8156,8 @@ function renderGlance(d) {
       const spd = nw.speed_kmh != null ? +nw.speed_kmh : null;
       const inst = glLiveState.inst;   // {whkm, kw} from the last two polls
       const lvl = nw.battery_level ?? nw.soc;
-      const fresh = nw.age_sec != null && nw.age_sec < 120;
-      const status = !L ? "connecting…"
-        : t ? (fresh ? `live · updated ${nw.age_sec}s ago` : `drive open · last heard ${Math.round(nw.age_sec / 60)} min ago`)
-        : "parked · no drive in progress";
+      const fresh = nw.age_sec != null && glAge() < 120;
+      const status = glStatusText();
       const foot = `<span class="gl-live ${t && fresh ? "on" : ""}"><b></b>${h(status)}</span>
         <button type="button" class="gl-chip gl-dimchip" data-gl-dim>${glDim.off ? "Always Bright" : "Auto Dim"}</button>
         ${!STATIC_MODE && !(spd > 0) ? `<button type="button" class="gl-chip gl-spotchip" data-gl-spot aria-label="Photo of the parking spot">${spot.busy ? "Saving…" : spot.msg === "Spot saved ✓" ? "Saved ✓" : (d.park_spot ? "📷 Spot ✓" : "📷 Spot")}</button>` : ""}
@@ -8137,7 +8179,7 @@ function renderGlance(d) {
       };
       // The unit is the tile's label (km, min, Wh/km), so the number alone
       // fills the width and can be drawn much larger.
-      const tile = (k, label, value, tone = "", cls = "") => `<div class="gl-rt ${tone} ${cls}">
+      const tile = (k, label, value, tone = "", cls = "") => `<div class="gl-rt ${tone} ${cls}${glNow(label)}">
           <i><svg viewBox="0 0 24 24" aria-hidden="true">${ico[k]}</svg></i>
           <span>${h(label)}</span><strong>${value}</strong></div>`;
       const pct = lvl != null ? Math.max(0, Math.min(100, +lvl)) : null;
@@ -8161,13 +8203,6 @@ function renderGlance(d) {
           usedPct: t ? Math.min(100, Math.max(+t.soc_used || 0, lastData && lastData.vehicle && lastData.vehicle.usable_capacity_kwh && t.energy_kwh > 0
             ? t.energy_kwh / lastData.vehicle.usable_capacity_kwh * 100 : 0)) : (lt && lt.soc_used_pct != null ? +lt.soc_used_pct : null),
           packKwh: lastData && lastData.vehicle && lastData.vehicle.usable_capacity_kwh,
-          // What a kWh out of the pack cost at the last charge, the charger's
-          // loss included (RM 30.44 for 24.56 kWh at QBM: 1.24), as the trip
-          // list prices a trip.
-          costRate: (() => {
-            const lc = (lastData && lastData.last_charge) || {};
-            return lc.cost != null && lc.energy_added_kwh > 0 ? lc.cost / lc.energy_added_kwh : null;
-          })(),
           cur: (lastData && lastData.currency) || "RM",
           nav: (L && L.nav) || null,
         }), foot };
@@ -8258,11 +8293,8 @@ function renderGlance(d) {
           <div class="gl-power-sub">used ${n(usedPct, 2, true)}% this drive · ${n(t.energy_kwh, 2)} kWh</div></div>`;
       const twTone = rated && tw ? (tw > rated ? "warn" : "good") : "";
       const odoNow = nw.odo_km ?? (lastData && lastData.vehicle && lastData.vehicle.current_odo_km);
-      // How far the energy left would go at this drive's Wh/km, and what a kWh
-      // out of the pack cost at the last charge (its charger loss included).
+      // How far the energy left would go at this drive's Wh/km.
       const estRange = nw.energy_kwh != null && tw > 0 ? nw.energy_kwh * 1000 / tw : null;
-      const lc = (lastData && lastData.last_charge) || {};
-      const costRate = lc.cost != null && lc.energy_added_kwh > 0 ? lc.cost / lc.energy_added_kwh : null;
       // The right side is a small map following the car (the route and the
       // car's arrival figures on it while navigating), the battery bar under
       // it. The drive's Wh/km takes the Max km/h tile's place on the left,
@@ -8297,7 +8329,7 @@ function renderGlance(d) {
             // What is left and what it cost, in the header strip.
             t.distance_km >= GL_RANGE_MIN_KM && estRange != null ? ["At rate", `${n(estRange)} km`] : null,
             t.regen_kwh != null ? ["Regen", `${n(t.regen_kwh, 2)} kWh`] : null,
-            costRate != null && t.energy_kwh != null ? [`Cost ${cur || "RM"}`, n(t.energy_kwh * costRate, 2, true)] : null,
+            glCost(t.energy_kwh) != null ? [`Cost ${cur || "RM"}`, glCostText(t.energy_kwh)] : null,
             nw.out_temp != null ? ["Outside", `${n(nw.out_temp, 0)}°C`] : null,
           ]));
       }
@@ -8475,7 +8507,7 @@ function renderGlance(d) {
           ? `drive since ${tripWhen(glLiveState.data.trip.start_time)}` : "right now")
         : (d.window_label || `${d.window_days}-day window`))}</span>
       ${pg.head || ""}
-      ${glanceTab === "live" ? '<span class="gl-chip tone-warn gl-stalechip">Car Signal Weak · Catching Up</span>' : ""}
+      ${glanceTab === "live" ? '<span class="gl-chip tone-warn gl-stalechip">' + h(glStale.text || "Car Signal Weak · Catching Up") + "</span>" : ""}
       ${glanceTab === "live" && spotAuto.status ? `<span class="gl-chip gl-spotstat">${h(spotAuto.status)}</span>` : ""}
       <button type="button" class="gl-swap" data-gl-swap title="Move the tabs to the other side"
         aria-label="Move the tabs to the other side"><svg viewBox="0 0 24 24" aria-hidden="true">

@@ -2680,7 +2680,11 @@ main > .card { max-width: 100%; }
    the chip shows; hidden otherwise. */
 .gl-stalechip { display: none; }
 .gl-stale .gl-stalechip { display: inline-flex; }
-.gl-stale .gl-speedo .gl-spd { fill: #6f7f94; filter: none; }
+/* On every design: a speed or a power from a while ago must not look live. */
+.gl-stale .gl-speedo .gl-spd, .gl-stale .gl-g3-spd, .gl-stale .gl-twin-pwr .gl-dial-c { fill: #6f7f94; filter: none; }
+.gl-stale .gl-hud-speed, .gl-stale .gl-night-speed, .gl-stale .gl-mix-speed, .gl-stale .gl-dm-speed b, .gl-stale .gl-ln-num,
+.gl-stale .gl-nv-spd, .gl-stale .gl-mapo-spd strong, .gl-stale .gl-p1-num, .gl-stale .gl-mix-kw strong, .gl-stale .lv, .gl-stale .lv strong, .gl-stale .gl-lad-power b, .gl-stale .gl-ltop {
+  color: #6f7f94 !important; -webkit-text-fill-color: #6f7f94; text-shadow: none !important; }
 /* Est. range and Regen back: sized to be read at a glance while driving. */
 .gl-mini span { font-size: 9.5px; letter-spacing: .03em; color: #9fb0c3; }
 .gl-mini strong { font-size: clamp(15px, calc(4.6 * var(--gh)), 21px); }

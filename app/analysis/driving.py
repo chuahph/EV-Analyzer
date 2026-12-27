@@ -2114,7 +2114,7 @@ def _insights(drives: list[Drive]) -> list[str]:
 
 
 def layered_trip_costs(
-    drives: list[Drive], charges: list[Charge],
+    drives: list[Drive], charges: list[Charge], left: list | None = None,
 ) -> dict[int, dict[str, Any]]:
     """Price each trip against the charge session that actually put that
     energy in the pack, instead of one flat rate applied to everything.
@@ -2141,6 +2141,10 @@ def layered_trip_costs(
     old trip's correct layer can depend on a charge from well before the
     window starts. Trips with no valid energy reading, or no real id, are
     left out of both the allocation and the returned mapping.
+
+    ``left`` (optional) is filled with what is still in the pack after them,
+    ``[rate, kWh]`` with the next to be drawn first: the drive under way is
+    priced from it, as it will be once saved.
     """
     events: list[tuple[datetime, int, Any]] = []
     for c in charges:
@@ -2180,6 +2184,8 @@ def layered_trip_costs(
             "cost": round(cost, 2) if priced else None,
             "parts": parts if priced else [],
         }
+    if left is not None:
+        left.extend([rate, kwh] for rate, kwh, _ in reversed(stack))
     return costs
 
 

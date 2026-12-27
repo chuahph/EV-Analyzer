@@ -894,7 +894,7 @@ def _window(
     return list(drives), list(charges)
 
 
-def _trip_cost_map(session: Session, vehicle_id: int) -> dict[int, dict]:
+def _trip_cost_map(session: Session, vehicle_id: int, left: list | None = None) -> dict[int, dict]:
     """Every trip's cost, priced against the charge-layer history that
     actually supplied its energy (see driving_analysis.layered_trip_costs)
     rather than one flat "latest charge" rate applied to everything. Needs
@@ -931,7 +931,7 @@ def _trip_cost_map(session: Session, vehicle_id: int) -> dict[int, dict]:
         for r in session.execute(
             select(Charge.id, Charge.end_time, Charge.energy_added_kwh, Charge.cost)
             .where(Charge.vehicle_id == vehicle_id).order_by(Charge.start_time))]
-    costs = driving_analysis.layered_trip_costs(drives_all, charges_all)
+    costs = driving_analysis.layered_trip_costs(drives_all, charges_all, left)
     for d in drives_all:
         if d.cost_override is not None:
             # A manual figure replaces the layer breakdown rather than sitting
@@ -14348,7 +14348,8 @@ def summary(
     # tariff below only prices vampire drain and any trip the charge-layer
     # stack can't reach.
     price_fn = tariff.price_fn_from_settings(settings)
-    trip_costs = _trip_cost_map(session, vehicle.id)
+    energy_left: list = []
+    trip_costs = _trip_cost_map(session, vehicle.id, energy_left)
     _mark("trip_costs")
     driving = driving_analysis.analyze(
         drives, settings.rated_wh_per_km, capacity_kwh, price_fn,
@@ -14751,6 +14752,9 @@ def summary(
         "window_days": days,
         "window_label": window_label,
         "last_charge": last_charge_summary,
+        # What the energy in the pack cost, next to be used first: the Live page
+        # prices the drive under way from it, as the trip will be once saved.
+        "energy_left": [[round(r, 4), round(k, 3)] for r, k in energy_left[:6]],
         "generated_at": sync_mod.now_local().isoformat(timespec="seconds"),
         "currency": settings.currency,
         "last_status": last_status,

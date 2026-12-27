@@ -846,6 +846,13 @@ def test_free_charge_running_out_mid_trip_splits_the_cost():
 
     assert costs[3]["cost"] == 1.13
     assert [p["charge_id"] for p in costs[3]["parts"]] == [1]
+
+    # What is left in the pack, the energy drawn next first: the Live page
+    # prices the drive in progress from it, so its figure is the one the trip
+    # is saved with.
+    left = []
+    layered_trip_costs([inside], [paid, free], left)
+    assert [(round(r, 2), round(k, 2)) for r, k in left] == [(0.0, 0.8), (1.13, 30.0)]
     """analyze()'s per-trip cost, total_cost/cost_per_km and by_tag all use
     the layered figure when trip_costs is supplied, and a trip the stack
     can't reach shows an unknown (None) cost rather than a guessed one."""
