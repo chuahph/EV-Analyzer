@@ -5504,63 +5504,158 @@ def repair_tdc_free(session: Session) -> int:
 
 
 CHARGE_PLAN_FLOOR_PCT = 20.0     # charge before the battery falls below this
-CHARGE_PLAN_CYCLES = 4           # at least the last few charge-to-charge stretches
-CHARGE_PLAN_WINDOW_DAYS = 7.0    # ...and back until they cover a week
+CHARGE_PLAN_WEEKS = 8            # how far back the days of the week are learned from
+CHARGE_PLAN_HALF_LIFE_DAYS = 28.0  # a day four weeks ago counts half of yesterday
 CHARGE_PLAN_MIN_DAYS = 1.0       # less than a day in all says little about a day
+CHARGE_PLAN_FULL_DAY = 0.75      # share of a day that must be known to learn from it
+CHARGE_PLAN_MAX_DAYS = 90        # as far ahead as the projection is walked
 
 
 def _charge_plan(session: Session, vehicle_id: int, pct_now: float | None,
                  floor_pct: float = CHARGE_PLAN_FLOOR_PCT) -> dict | None:
-    """When the car will need a charge: the battery now, less the floor,
-    over how fast this car's battery has fallen per day between its recent
-    charges (driving and standing alike, as the car's own % shows it), plus
-    the stretch since the last charge. None without a battery reading or a
-    measurable rate."""
+    """When the car will need a charge: see _charge_forecast."""
     if pct_now is None:
         return None
     now = sync_mod.now_local()
+    since = now - timedelta(weeks=CHARGE_PLAN_WEEKS)
     charges = session.scalars(
-        select(Charge).where(Charge.vehicle_id == vehicle_id,
-                             Charge.start_time >= now - timedelta(days=90))
+        select(Charge).where(Charge.vehicle_id == vehicle_id, Charge.start_time >= since)
         .order_by(Charge.start_time)).all()
-    every: list[tuple[float, float]] = []      # (% fallen, days), oldest first
+    drives = session.execute(
+        select(Drive.start_time, Drive.end_time, Drive.start_soc, Drive.end_soc)
+        .where(Drive.vehicle_id == vehicle_id, Drive.start_time >= since)
+        .order_by(Drive.start_time)).all()
+    return _charge_forecast(charges, drives, float(pct_now), now, floor_pct)
+
+
+def _hours_between(a: datetime, b: datetime):
+    """(hour's start, share of an hour) for each clock hour from a to b."""
+    t = a
+    while t < b:
+        h0 = t.replace(minute=0, second=0, microsecond=0)
+        nxt = min(h0 + timedelta(hours=1), b)
+        yield h0, (nxt - t).total_seconds() / 3600.0
+        t = nxt
+
+
+def _charge_forecast(charges: list, drives: list, pct_now: float, now: datetime,
+                     floor_pct: float = CHARGE_PLAN_FLOOR_PCT) -> dict | None:
+    """The battery now, run down hour by hour at what this car usually uses on
+    each day of the week, to the floor.
+
+    One rate from the newest stretches put a weekend's 30%/day on the working
+    days after it (28 Dec: "charge by tomorrow" on a Monday). So each day of
+    the week has its own, learned from the last CHARGE_PLAN_WEEKS weeks.
+
+    How much was used is the car's own % between one charge and the next,
+    driving and standing alike; the trips in between say on which day and at
+    what hour. None without a measurable rate."""
+    use: dict[datetime, float] = {}      # % fallen in each clock hour
+    known: dict[datetime, float] = {}    # share of that hour accounted for
+
+    def spread(a: datetime, b: datetime, pct: float) -> None:
+        total = (b - a).total_seconds() / 3600.0
+        if total <= 0:
+            h0 = a.replace(minute=0, second=0, microsecond=0)
+            use[h0] = use.get(h0, 0.0) + pct
+            return
+        for h0, part in _hours_between(a, b):
+            use[h0] = use.get(h0, 0.0) + pct * part / total
+
+    spans = []
     for a, b in zip(charges, charges[1:]):
-        if a.end_time is None or b.start_time is None or a.end_soc is None or b.start_soc is None:
+        if None not in (a.end_time, b.start_time, a.end_soc, b.start_soc):
+            spans.append((a.end_time, b.start_time, float(a.end_soc) - float(b.start_soc)))
+    if charges and charges[-1].end_time is not None and charges[-1].end_soc is not None:
+        spans.append((charges[-1].end_time, now, float(charges[-1].end_soc) - pct_now))
+    for t0, t1, drop in spans:
+        if t1 <= t0:
             continue
-        days = (b.start_time - a.end_time).total_seconds() / 86400.0
-        drop = float(a.end_soc) - float(b.start_soc)
-        # A rise means a charge went unrecorded in between: not this car's use.
-        if days > 0 and drop >= 0:
-            every.append((drop, days))
-    last = charges[-1] if charges else None
-    if last is not None and last.end_time is not None and last.end_soc is not None:
-        days = (now - last.end_time).total_seconds() / 86400.0
-        drop = float(last.end_soc) - float(pct_now)
-        if days > 0 and drop >= 0:
-            every.append((drop, days))
-    # The newest stretches, back until they cover CHARGE_PLAN_WINDOW_DAYS (and
-    # at least CHARGE_PLAN_CYCLES of them): every stretch, short ones too, so
-    # a car charged every night still gets a rate, from its whole week.
-    spans: list[tuple[float, float]] = []
-    for sp in reversed(every):
-        if sum(d for _, d in spans) >= CHARGE_PLAN_WINDOW_DAYS and len(spans) >= CHARGE_PLAN_CYCLES:
-            break
-        spans.append(sp)
-    fallen, days = sum(x for x, _ in spans), sum(d for _, d in spans)
-    if days < CHARGE_PLAN_MIN_DAYS or fallen <= 0:
+        trips = [(d.start_time, min(max(d.end_time or d.start_time, d.start_time), t1),
+                  float(d.start_soc or 0.0) - float(d.end_soc or 0.0))
+                 for d in drives if t0 <= d.start_time < t1]
+        trips = [t for t in trips if t[2] > 0]
+        driven = sum(t[2] for t in trips)
+        if driven > drop + 3.0:
+            # More driven than the battery fell: a charge in between went
+            # unrecorded. What the trips used is still this car's use.
+            drop = driven
+        elif drop < -1.0:
+            continue      # a rise with no trips to go by: nothing is known
+        drop = max(drop, 0.0)
+        k = drop / driven if driven > drop > 0 else 1.0
+        for a, b, pct in trips:
+            spread(a, b, pct * k)
+        spread(t0, t1, max(0.0, drop - driven))    # standing: evenly
+        for h0, part in _hours_between(t0, t1):
+            known[h0] = known.get(h0, 0.0) + part
+    days_known = sum(known.values()) / 24.0
+    used = sum(use.values())
+    if days_known < CHARGE_PLAN_MIN_DAYS or used <= 0:
         return None
-    per_day = fallen / days
-    left = max(0.0, (float(pct_now) - floor_pct) / per_day)
-    by = now + timedelta(days=left)
+    overall = used / days_known
+    # Time on the charger is a known time of no use, not a gap in the day.
+    for c in charges:
+        if c.end_time is not None:
+            for h0, part in _hours_between(c.start_time, c.end_time):
+                known[h0] = min(1.0, known.get(h0, 0.0) + part)
+
+    day_known: dict = {}
+    day_use: dict = {}
+    for h0, part in known.items():
+        day_known[h0.date()] = day_known.get(h0.date(), 0.0) + part / 24.0
+    for h0, pct in use.items():
+        day_use[h0.date()] = day_use.get(h0.date(), 0.0) + pct
+    # Whole days only, and never today: a day half over reads as a light one.
+    learned = [(d, day_use.get(d, 0.0), 0.5 ** ((now.date() - d).days / CHARGE_PLAN_HALF_LIFE_DAYS))
+               for d, share in day_known.items() if share >= CHARGE_PLAN_FULL_DAY and d < now.date()]
+
+    def mean(rows: list, prior: float, pull: float) -> float:
+        # With few days to go by, held towards the wider average. One
+        # exceptional day (a trip out of town) counts for at most twice the
+        # usual, or it would set that weekday for two months.
+        mid = sorted(u for _, u, _ in rows)[len(rows) // 2] if rows else 0.0
+        cap = 2.0 * max(mid, prior)
+        return ((sum(min(u, cap) * w for _, u, w in rows) + prior * pull)
+                / (sum(w for _, _, w in rows) + pull))
+
+    week, shape = [], {}
+    for weekend in (False, True):
+        group = mean([r for r in learned if (r[0].weekday() >= 5) == weekend], overall, 1.0)
+        for wd in (5, 6) if weekend else (0, 1, 2, 3, 4):
+            week.append(mean([r for r in learned if r[0].weekday() == wd], group, 1.0))
+        by_hour = [0.0] * 24
+        for h0, pct in use.items():
+            if (h0.weekday() >= 5) == weekend:
+                by_hour[h0.hour] += pct
+        total = sum(by_hour)
+        shape[weekend] = [x / total for x in by_hour] if total > 0 else [1 / 24.0] * 24
+    average = sum(week) / 7.0
+    if average <= 0:
+        return None
+
+    left_pct, by = pct_now - floor_pct, now
+    end = now + timedelta(days=CHARGE_PLAN_MAX_DAYS)
+    for h0, part in _hours_between(now, end) if left_pct > 0 else ():
+        step = week[h0.weekday()] * shape[h0.weekday() >= 5][h0.hour] * part
+        if step >= left_pct:
+            by += timedelta(hours=part * left_pct / step)
+            left_pct = 0.0
+            break
+        left_pct -= step
+        by += timedelta(hours=part)
+    if left_pct > 0:
+        by = now + timedelta(days=max(CHARGE_PLAN_MAX_DAYS, (pct_now - floor_pct) / average))
     return {
-        "pct_now": round(float(pct_now), 1),
+        "pct_now": round(pct_now, 1),
         "floor_pct": floor_pct,
-        "pct_per_day": round(per_day, 1),
-        "days_left": round(left, 1),
+        "pct_per_day": round(average, 1),
+        # What each day usually uses, Monday first.
+        "week_pct": [round(x, 1) for x in week],
+        "days_left": round((by - now).total_seconds() / 86400.0, 1),
         "by": by.isoformat(timespec="minutes"),
-        # Over how many days of the car's own use the rate was measured.
-        "basis_days": round(days, 1),
-        "stretches": len(spans),
+        # Over how many whole days of the car's own use it was learned.
+        "basis_days": len(learned),
     }
 
 

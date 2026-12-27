@@ -119,7 +119,7 @@ CHARTS = [
         end("Trips + parking = <b>battery used since charge</b>"),
         note="Battery size comes from the first of these that is available: readings you add from the car's screen, "
              "then at least 4 large charges, then the factory figure less wear. "
-             "<b>Charge by</b> is the day you should reach 20%, from how fast this car's % has fallen lately.")),
+             "<b>Charge by</b> is the day you should reach 20%, from what this car usually uses on each day of the week.")),
     ("live", "Live page", chart(
         "live", "The Live page",
         "Drawn from the fast lane. Each question here is asked on its own, all the time.",

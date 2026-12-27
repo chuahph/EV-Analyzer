@@ -14707,40 +14707,71 @@ def test_a_trip_end_read_from_a_stale_place_is_put_where_the_car_stood():
             s.commit()
 
 
-def test_charge_plan_rate_from_recent_charge_to_charge_stretches():
-    """Next-charge estimate: % fallen per day over the newest charge-to-charge
-    stretches (at least 4, back to a week), run down to the 20% floor; a car
-    charged every night still gets one."""
-    from app.api import routes
-    from app import sync as sync_mod
-
-    now = datetime(2026, 11, 18, 12, 0)
+def _plan_history(now, weeks, use_of, nightly=False):
+    """Weeks of a car's days: a commute at 8 and 18, charged Wednesday and
+    Sunday night (or every night). use_of(date) = % used that day."""
     C = lambda s, e, a, b: SimpleNamespace(start_time=s, end_time=e, start_soc=a, end_soc=b)
-    charges = [
-        C(now - timedelta(days=20), now - timedelta(days=20), 30, 80),   # outside the week
-        C(now - timedelta(days=14), now - timedelta(days=14), 30, 80),   # 50% in 6 d (too old once 7 d are covered)
-        C(now - timedelta(days=9), now - timedelta(days=9), 30, 80),     # 50% in 5 d
-        C(now - timedelta(days=4), now - timedelta(days=4), 40, 80),     # 40% in 5 d
-        C(now - timedelta(days=1), now - timedelta(days=1), 50, 80),     # 30% in 3 d
-    ]
-    sess = SimpleNamespace(scalars=lambda q: SimpleNamespace(all=lambda: charges))
-    with mock.patch.object(sync_mod, "now_local", return_value=now):
-        p = routes._charge_plan(sess, 1, 70.0)   # 10% in the day since
-        # Newest first: 1 d (10), 3 d (30), 5 d (40), 5 d (50) = 130% over 14 d.
-        assert p["stretches"] == 4 and p["basis_days"] == 14.0
-        assert p["pct_per_day"] == round(130 / 14, 1)
-        assert p["days_left"] == round(50 / (130 / 14), 1)
-        assert routes._charge_plan(sess, 1, None) is None
-        assert routes._charge_plan(SimpleNamespace(scalars=lambda q: SimpleNamespace(all=lambda: [])), 1, 60.0) is None
-        assert routes._charge_plan(sess, 1, 15.0)["days_left"] == 0
+    charges, drives, soc = [], [], 80.0
+    day = (now - timedelta(weeks=weeks)).replace(hour=0, minute=0)
+    charges.append(C(day - timedelta(hours=1), day, 40, soc))
+    while day < now:
+        for hour in (8, 18):
+            t, pct = day + timedelta(hours=hour), use_of(day.date()) / 2
+            if t < now:
+                drives.append(SimpleNamespace(start_time=t, end_time=t + timedelta(minutes=30),
+                                              start_soc=soc, end_soc=soc - pct))
+                soc -= pct
+        night = day + timedelta(hours=22)
+        if (nightly or day.weekday() in (2, 6)) and night < now:
+            charges.append(C(night, night + timedelta(hours=1), soc, 80.0))
+            soc = 80.0
+        day += timedelta(days=1)
+    return charges, drives, soc
 
-        # Charged every night to 80%, down to 62% by each evening.
-        nightly = [C(now - timedelta(days=k, hours=-2), now - timedelta(days=k, hours=-4), 62, 80)
-                   for k in range(10, 0, -1)]
-        sess2 = SimpleNamespace(scalars=lambda q: SimpleNamespace(all=lambda: nightly))
-        p2 = routes._charge_plan(sess2, 1, 75.0)
-        assert p2 is not None and 18.0 <= p2["pct_per_day"] <= 20.0
-        assert p2["basis_days"] >= 7.0
+
+def test_charge_plan_learns_each_day_of_the_week():
+    """Heavy weekends do not set the working days after them: a Monday is
+    projected at what Mondays use, a Friday runs into the heavy Saturday."""
+    from app.api import routes
+
+    use = lambda d: 30.0 if d.weekday() >= 5 else 8.0
+    monday = datetime(2026, 12, 28, 7, 0)
+    ch, dr, _ = _plan_history(monday, 8, use)
+    p = routes._charge_forecast(ch, dr, 60.0, monday)
+    assert all(7.5 <= x <= 10 for x in p["week_pct"][:5]), p
+    assert all(25 <= x <= 31 for x in p["week_pct"][5:]), p
+    # 40% to go: five 8% working days, so about the weekend, not tomorrow.
+    assert datetime(2027, 1, 1) <= datetime.fromisoformat(p["by"]) <= datetime(2027, 1, 2, 12), p
+    friday = datetime(2026, 12, 25, 21, 0)
+    ch, dr, _ = _plan_history(friday, 8, use)
+    p = routes._charge_forecast(ch, dr, 60.0, friday)
+    assert datetime.fromisoformat(p["by"]).date() == datetime(2026, 12, 27).date(), p
+
+
+def test_charge_plan_edges():
+    from app.api import routes
+
+    now = datetime(2026, 12, 28, 7, 0)
+    F = routes._charge_forecast
+    assert F([], [], 60.0, now) is None
+    ch, dr, _ = _plan_history(now, 8, lambda d: 18.0, nightly=True)
+    p = F(ch, dr, 75.0, now)
+    assert 17.5 <= p["pct_per_day"] <= 18.5 and p["basis_days"] >= 50
+    assert F(ch, dr, 15.0, now)["days_left"] == 0
+    # One trip out of town (60% on one Monday) does not become every Monday.
+    ch, dr, _ = _plan_history(now, 8, lambda d: 60.0 if d == datetime(2026, 12, 21).date() else 8.0, nightly=True)
+    assert F(ch, dr, 75.0, now)["week_pct"][0] < 12
+    # A new car, two days in: still an answer, from what there is.
+    ch, dr, _ = _plan_history(now, 0.3, lambda d: 10.0)
+    assert 5 <= F(ch, dr, 60.0, now)["pct_per_day"] <= 20
+    # No trips recorded, only charges: the whole fall, spread evenly.
+    ch, _, _ = _plan_history(now, 8, lambda d: 10.0)
+    assert 9 <= F(ch, [], 60.0, now)["pct_per_day"] <= 11
+    # A charge that went unrecorded (the battery up between two charges with
+    # trips in between) keeps what the trips used.
+    ch, dr, _ = _plan_history(now, 8, lambda d: 10.0)
+    del ch[3:6]
+    assert 9 <= F(ch, dr, 60.0, now)["pct_per_day"] <= 11
 
 
 def test_park_photo_save_keep_thirty_spot_and_delete(seeded):

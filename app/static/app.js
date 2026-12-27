@@ -234,7 +234,8 @@ function h(text) {
 }
 
 // When to charge next, from the summary's charge_plan: the day the battery
-// is expected to reach the floor at this car's own rate of use.
+// is expected to reach the floor at what this car usually uses on each day of
+// the week. The line under it names the next days' figures.
 function glChargeBy(p) {
   if (!p) return null;
   const by = new Date(p.by);
@@ -244,10 +245,15 @@ function glChargeBy(p) {
   const d = by;
   const days = Math.max(0, Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000));
   const dayName = d.toLocaleDateString(undefined, { weekday: "short" });
+  const wk = p.week_pct || [], on = (k) => {
+    const x = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k);
+    return `${x.toLocaleDateString(undefined, { weekday: "short" })} ${fmt(wk[(x.getDay() + 6) % 7])}%`;
+  };
+  const usual = wk.length === 7 ? `usually ${on(0)}, ${on(1)}` : `${fmt(p.pct_per_day, 1)}%/day`;
   const label = days === 0 ? "Today" : days === 1 ? "Tomorrow" : `${dayName} ${d.getDate()} ${d.toLocaleDateString(undefined, { month: "short" })}`;
   return {
     when: label, day: days <= 1 ? label.toLowerCase() : dayName,
-    sub: `~${fmt(p.days_left, 1)} days to ${fmt(p.floor_pct)}% · ${fmt(p.pct_per_day, 1)}%/day`,
+    sub: `~${fmt(p.days_left, 1)} days to ${fmt(p.floor_pct)}% · ${usual}`,
     tone: days <= 1 ? "red" : days <= 3 ? "amber" : "green",
   };
 }
