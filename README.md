@@ -133,6 +133,13 @@ after a change. Kept in a table of its own (`app/car_extras.py`); no trip, energ
 or cost figure reads it. **⚙️ Settings** estimates the month's readings, which is
 what Tesla bills by, and can stop asking the car for these.
 
+**🚘 Photo of the car** — the owner's own, on the first page, moved and zoomed to
+fit (table `car_photos`). Without one, a drawing in the car's paint.
+
+**📶 Weak signal** — `sw.js` keeps the app and the last figures on the phone and
+shows them, with their date, when the server does not answer within a few
+seconds. The newest parking photo is kept there too.
+
 **Recommendations engine**
 Turns the analysis into actionable advice with estimated savings, e.g.:
 - "37% of charges go to 100%" → set the daily limit to 80–90%.

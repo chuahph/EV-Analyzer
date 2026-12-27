@@ -144,6 +144,10 @@ CHARTS = [
         ask("Is the phone lifted out, the app left, or Take now tapped?", "Photo now. When lifted out, it uses the view from 2 seconds earlier"),
         ask("Does the view move again?", "The wait starts again", other="No, for 20 seconds"),
         end("<b>Photo</b>, kept with the place and the trip. The last 30 are kept"),
+        then("Saving it"),
+        step("The photo is kept on the phone at once, then sent to your server"),
+        ask("No answer within 2 seconds?", "It stays on the phone and is sent once there is signal"),
+        end("The newest one stays on the phone as well, so it shows with no signal"),
         note="Drive on within 10 minutes and the photo is removed: it was only a short stop.")),
     ("alert", "Alerts", chart(
         "alert", "Alerts",
@@ -166,11 +170,19 @@ CHARTS = [
              "<b>Every night</b> the trips are copied, and the last 7 copies are kept on the server",
              "When Ubuntu asks for a restart after its own updates, the server restarts itself at night, not during a drive",
              "<b>Every morning</b> the trends are checked: efficiency, battery range, services due, drain while parked"),
-        ask("Is there a new version? (looked for 4 times a day)", "It is built first, then swapped in, never during a drive. The app shows 502 for a few minutes. "
+        ask("Is there a new version? (looked for 4 times a day)", "It is built first, then swapped in, never during a drive. Meanwhile the app shows its last figures. "
             "If the new version does not answer, the old one comes back"),
         step("<b>Buttons on the app's first page</b>: Update now, Restart app, Restart server. The VM looks for a tap every minute, and asks first during a drive"),
         ask("Is a new security certificate signed by someone the car does not know yet?", "The car is sent its settings again"),
         end("Carries on"))),
+    ("weak", "Weak signal", chart(
+        "weak", "When the signal is weak",
+        "A signal too weak to answer does not fail, it hangs. So the phone keeps a copy of the app and of the last figures.",
+        ask("Does your server answer within a few seconds?", "Its answer is shown, and a copy is kept on the phone"),
+        step("The phone's copy opens instead, with the date of its figures"),
+        step("It asks again every 30 seconds"),
+        end("The figures refresh by themselves once the signal is back"),
+        note="The same happens while your server restarts for an update.")),
 ]
 
 OVERVIEW = """<figure><svg viewBox="0 0 360 424" role="img" aria-label="The car sends readings to the receiver on your own server, which passes them to the app. The app keeps them in its database and shows them on your phone. Tesla is asked only for sign-in and a check every 30 minutes.">
