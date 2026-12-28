@@ -10,7 +10,7 @@
  *   - app.js?v=<build>     -> the kept copy at once: that address never changes
  *   - other assets         -> cache-first, fall back to network
  */
-const CACHE = "ev-analyzer-v620"; // bump to invalidate cached assets on update
+const CACHE = "ev-analyzer-v621"; // bump to invalidate cached assets on update
 const HOME = new URL("./", self.registration ? self.registration.scope : self.location).href;
 const PAGE_WAIT_MS = 3000, ASSET_WAIT_MS = 10000, DATA_WAIT_MS = 4000, SUMMARY_WAIT_MS = 8000;
 // Once one request has had no answer in time, the next ones wait only this
