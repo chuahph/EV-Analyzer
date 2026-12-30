@@ -4246,6 +4246,9 @@ def _put_trips(session: Session, trips: list) -> None:
 # It used to run on every sync tick and every dashboard load, reading the
 # whole trips store (~60 KB) each time to find, almost always, nothing.
 PROMOTE_SWEEP_EVERY_SEC = 6 * 3600.0
+# And once after every start: an update may judge the last week's trips better
+# (30 Dec, #3550 stood at 158 Wh/km for hours after the update meant for it).
+_SWEPT_SINCE_START = False
 
 
 def _promotion_sweep_due(session: Session) -> bool:
@@ -4257,7 +4260,7 @@ def _promotion_sweep_due(session: Session) -> bool:
     """
     import json as _json
 
-    if (state.get(session, state.PROMOTE_FAIL_KEY)
+    if (not _SWEPT_SINCE_START or state.get(session, state.PROMOTE_FAIL_KEY)
             or state.get(session, state.PROMOTE_REFUSED_KEY) == "1"):
         return True
     try:
@@ -4271,6 +4274,9 @@ def _promotion_sweep_due(session: Session) -> bool:
 
 def _mark_swept(session: Session) -> None:
     import json as _json
+
+    global _SWEPT_SINCE_START
+    _SWEPT_SINCE_START = True
 
     state.put(session, state.PROMOTE_SWEPT_KEY, _json.dumps({
         "stamp": state.get(session, state.TELEMETRY_TRIPS_STAMP_KEY),
@@ -4867,7 +4873,10 @@ def _promote_shadow_trips(session: Session, apply: bool = False,
             row.polled_km = row.distance_km
             row.polled_kwh = row.energy_used_kwh
         added = row.id is None
-        _apply_shadow_to_drive(row, t, _live_energy_for(t, live_drives))
+        live_kwh = _live_energy_for(t, live_drives)
+        if live_kwh is None:
+            live_kwh = _trace_energy_for(t, live_drives, session)
+        _apply_shadow_to_drive(row, t, live_kwh)
         top = _live_top_for(t, live_drives)
         if top is not None:
             row.top_speed_kmh = top
@@ -6376,7 +6385,7 @@ def sync_now(wake: bool = Query(False), session: Session = Depends(get_session))
     try:
         # The full sweep, when due — see _promotion_sweep_due. A refusal or a
         # failure keeps it due on every tick until one gets through.
-        if _promotion_sweep_due(session):
+        if _promotion_sweep_due(session) or _LIVE_DONE:
             changed = _promote_shadow_trips(session, apply=True,
                                             max_add=PROMOTE_AUTO_MAX_ADD)
             promoted_drives = sum(1 for c in changed if c.get("action") == "add")
@@ -17268,6 +17277,58 @@ def _live_energy_for(t: dict, live: list[dict]) -> float | None:
             continue
         if kwh > 0 and abs(kwh - e_stored) <= agree:
             return round(kwh, 3)
+    return None
+
+
+def _trace_energy_for(t: dict, live: list[dict], session: Session) -> float | None:
+    """The same power sum from the stored samples (see _trace_note), for a trip
+    whose Live record cannot be used: lost in a restart, or begun at last
+    night's odometer with the night's standby in it (30 Dec, #3550). From
+    leaving P to the P it ended in, as Live counts. Only where the samples
+    hold the whole drive: both ends met, no hole, no restart inside it."""
+    try:
+        e_stored = float(t["energy_kwh"])
+        s0, s1 = float(t["start_odo_km"]), float(t["end_odo_km"])
+        t0, t1 = float(t["start_ts"]), float(t["end_ts"])
+        if e_stored <= 0 or s1 - s0 <= 0.05 or not t.get("vin"):
+            return None
+        if any(float(t.get(k) or 0.0) > 0 for k in ("recovered_km", "start_recovered_km")):
+            return None
+        for r in live:
+            # Live saw this very drive and was turned down: so is its sum here.
+            if (r.get("vin") == t["vin"] and abs(float(r["end_odo"]) - s1) <= LIVE_ENERGY_ODO_TOL_KM
+                    and abs(float(r["start_odo"]) - s0) <= LIVE_ENERGY_ODO_TOL_KM):
+                return None
+        smps = _trace_samples(t["vin"], t0 - 180.0, t1 + 60.0, session)
+        rolling = [i for i, x in enumerate(smps) if float(x[1] or 0.0) > 0.5]
+        if not rolling:
+            return None
+        a, b = rolling[0], rolling[-1]
+        while a > 0 and smps[a - 1][7] != "P":
+            a -= 1
+        while b < len(smps) - 1 and smps[b][7] != "P":
+            b += 1
+        smps = smps[a:b + 1]
+        # A process's first sample carries no total: a few seconds are lost
+        # where that is the drive's first, the whole drive anywhere else.
+        if len(smps) > 2 and (len(smps[0]) < 12 or smps[0][11] is None):
+            smps = smps[1:]
+        if len(smps) < 3 or any(len(x) < 12 or x[11] is None for x in smps):
+            return None
+        if any(float(y[0]) - float(x[0]) > TRACE_GAP_SEC for x, y in zip(smps, smps[1:])):
+            return None
+        odo = [float(x[3]) for x in smps if x[3] is not None]
+        # The first samples may still carry an odometer from before it parked.
+        first = [float(x[3]) for x in smps if x[3] is not None and float(x[0]) - t0 <= 30.0]
+        if (not first or abs(odo[-1] - s1) > LIVE_ENERGY_ODO_TOL_KM
+                or min(abs(o - s0) for o in first) > LIVE_ENERGY_ODO_TOL_KM
+                or float(smps[0][0]) - t0 > 20.0):
+            return None
+        kwh = float(smps[-1][11]) - float(smps[0][11])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+    if kwh > 0 and abs(kwh - e_stored) <= max(LIVE_ENERGY_AGREE_KWH, LIVE_ENERGY_AGREE_FRAC * e_stored):
+        return round(kwh, 3)
     return None
 
 

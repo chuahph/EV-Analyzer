@@ -14032,6 +14032,70 @@ def test_live_does_not_count_last_nights_lost_arrival_into_the_drive():
         routes._LIVE_SIGN_SEEN.pop(vin, None)
 
 
+def test_a_trip_without_lives_record_takes_the_stored_samples_power():
+    """#3550: Live's record had the night's standby in it (or went with a
+    restart). The samples of the same drive hold the same power sum."""
+    from app.api import routes
+    from app.database import SessionLocal
+    from app.models import TraceChunk
+
+    vin = "LOSTREC0000000001"
+    routes._TRACE_PENDING.pop(vin, None)
+    try:
+        with TestClient(app), SessionLocal() as s:
+            fold, go, _ = _morning_after_a_lost_arrival(vin)
+            fold(601, {"Gear": "ShiftStateP", "VehicleSpeed": 0.0, "PackVoltage": 380.0, "PackCurrent": -2.0})
+            t0 = float(go["ts"])
+            t = {"vin": vin, "energy_kwh": 0.68, "start_odo_km": 100.3, "end_odo_km": 104.6,
+                 "start_ts": t0 + 3, "end_ts": t0 + 640}
+            get = lambda live=(), **k: routes._trace_energy_for({**t, **k}, list(live), s)
+            assert get() == pytest.approx(0.64, abs=0.01)
+            routes._trace_flush(s)
+            assert get() == pytest.approx(0.64, abs=0.01)          # stored, not only waiting
+            old = {"vin": vin, "start_ts": t0, "end_ts": t0 + 601, "start_odo": 100.0, "end_odo": 104.6,
+                   "kwh": 0.78, "cover": 1.0}
+            assert routes._live_energy_for(t, [old]) is None
+            assert get([old]) == pytest.approx(0.64, abs=0.01)
+            # Not over a record of the same ends, another car, recovered
+            # ground, ends that do not meet, or a figure too far off.
+            assert get([{**old, "start_odo": 100.3}]) is None
+            assert get(vin="OTHER") is None and get(recovered_km=0.2) is None
+            assert get(end_odo_km=105.0) is None and get(start_odo_km=101.0) is None
+            assert get(energy_kwh=1.5) is None
+            # Nor with a hole or a restart inside the drive.
+            row = s.query(TraceChunk).filter(TraceChunk.vin == vin).order_by(TraceChunk.t1.desc()).first()
+            whole = json.loads(row.data)
+            mid = [i for i, x in enumerate(whole) if x[0] > t0 + 300][0]
+            row.data = json.dumps(whole[:mid] + whole[mid + 10:]); s.flush()
+            assert get() is None
+            row.data = json.dumps([*whole[:mid], [*whole[mid][:11], None, None], *whole[mid + 1:]]); s.flush()
+            assert get() is None
+            s.rollback()
+            s.query(TraceChunk).filter(TraceChunk.vin == vin).delete()
+            s.commit()
+    finally:
+        routes._LIVE_MEM.pop(vin, None)
+        routes._LIVE_DONE.clear()
+        routes._LIVE_SIGN_SEEN.pop(vin, None)
+        routes._TRACE_PENDING.pop(vin, None)
+
+
+def test_the_first_look_after_a_start_checks_the_weeks_trips_again(monkeypatch):
+    import time
+
+    from app.api import routes
+    from app.database import SessionLocal
+
+    with TestClient(app), SessionLocal() as s:
+        routes._mark_swept(s)
+        monkeypatch.setattr(routes.state, "get", lambda _s, k: {
+            routes.state.PROMOTE_SWEPT_KEY: json.dumps({"stamp": "1", "at": time.time()}),
+            routes.state.TELEMETRY_TRIPS_STAMP_KEY: "1"}.get(k))
+        assert routes._promotion_sweep_due(s) is False
+        monkeypatch.setattr(routes, "_SWEPT_SINCE_START", False)
+        assert routes._promotion_sweep_due(s) is True
+
+
 def test_a_saved_trip_takes_lives_power_summed_energy_for_the_same_drive():
     """Live sums the pack's power second by second, as the car's trip meter
     does, and matched the car within 1% on 2 November; the saved trip, the
