@@ -13940,6 +13940,98 @@ def test_naming_the_stop_between_two_split_trips(session):
     assert (a.end_location, b.start_location) == ("Jelutong", "Jelutong")
 
 
+def _morning_after_a_lost_arrival(vin, first=(), late=(), unseen=0):
+    """#3550: last night's last reading at 100.0 km on the way into the bay,
+    signal lost for the last 0.3 km; standby took 0.14 kWh overnight. This
+    morning 4.3 km in 10 minutes from 100.3, 3.84 kW drawn (0.64 kWh).
+    ``first``: fields of the record leaving P; ``late``: (stamp, fields)
+    delivered after it; ``unseen``: seconds of the drive with no signal."""
+    from datetime import datetime as _dtm, timedelta as _td, timezone as _tz
+
+    from app.api import routes
+
+    mi = 1.609344
+    t0 = _dtm.now(_tz.utc) - _td(seconds=600)
+    at = lambda d: (t0 + _td(seconds=d)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fold = lambda d, f: routes._live_mem_fold(vin, at(d), f)
+    routes._LIVE_MEM.pop(vin, None)
+    routes._LIVE_DONE.clear()
+    routes._LIVE_SIGN_SEEN[vin] = 1
+    night = -12 * 3600
+    for k in range(60, 0, -1):
+        fold(night - k, {"Gear": "ShiftStateD", "VehicleSpeed": 40.0 / mi, "Odometer": (100.0 - k * .0111) / mi,
+                         "EnergyRemaining": 40.0, "Soc": 60.0, "PackVoltage": 380.0, "PackCurrent": -20.0})
+    fold(-30, {"Gear": "ShiftStateP", "VehicleSpeed": 0.0, "PackVoltage": 380.0, "PackCurrent": -2.0})
+    fold(0, {"Gear": "ShiftStateD", "PackVoltage": 380.0, "PackCurrent": -10.105, **dict(first)})
+    for d, f in late:
+        fold(d, f)
+    for k in range(max(1, unseen), 601):
+        f = {"VehicleSpeed": 25.8 / mi, "PackVoltage": 380.0, "PackCurrent": -10.105}
+        if k % 3 == 0:
+            f["Odometer"] = (100.3 + 4.3 * k / 600) / mi
+        if k % 10 == 0:
+            f.update({"EnergyRemaining": 39.86 - .64 * k / 600, "Soc": 59.8 - k * .0016})
+        fold(k, f)
+    return fold, routes._LIVE_MEM[vin]["_go"], routes._live_payload(vin, 68.3)["trip"]
+
+
+def test_live_does_not_count_last_nights_lost_arrival_into_the_drive():
+    from app.api import routes
+
+    vin = "LOSTBAY000000001"
+    mi = 1.609344
+    try:
+        for name, kw in {
+            "the odometer comes once moving": {},
+            "with the gear change": {"first": {"Odometer": 100.3 / mi, "EnergyRemaining": 39.86}.items()},
+            "read before, delivered after": {"late": [(-20, {"Odometer": 100.3 / mi, "EnergyRemaining": 39.86})]},
+        }.items():
+            fold, go, trip = _morning_after_a_lost_arrival(vin, **kw)
+            assert go["odo_km"] == pytest.approx(100.3, abs=0.03), name
+            assert trip["distance_km"] == pytest.approx(4.3, abs=0.05), name
+            # 0.64 kWh over 4.3 km, no standby and no last night in it.
+            assert trip["wh_per_km"] == pytest.approx(148.8, abs=3), name
+            assert trip["soc_used"] < 1.2, name
+            assert not {"_far", "_old", "_odo_ok"} & set(go), name
+
+        # Saved: the ends meet, so the trip takes Live's energy and top speed.
+        fold(601, {"Gear": "ShiftStateP", "VehicleSpeed": 0.0})
+        fold(601 + 14 * 60, {"VehicleSpeed": 0.0})
+        with routes._LIVE_LOCK:
+            car = routes._LIVE_MEM[vin]
+            routes._live_finish(vin, car, car["_go"])
+        rec = routes._LIVE_DONE[-1]
+        t = {"vin": vin, "energy_kwh": 0.68, "start_odo_km": 100.3, "end_odo_km": 104.6,
+             "start_ts": rec["start_ts"] + 40}
+        assert routes._live_energy_for(t, [rec]) == pytest.approx(0.64, abs=0.01)
+        # Drives kept before this: the same drive by the clock, 0.3 km early.
+        old = {**rec, "start_odo": 100.0, "top": 79.0}
+        assert routes._live_energy_for(t, [old]) == rec["kwh"]
+        assert routes._live_top_for({**t, "max_speed_kmh": 78.0}, [old]) == 79.0
+        assert routes._live_energy_for(t, [{**old, "kwh": 0.78}]) is None       # the night in it
+        assert routes._live_energy_for({**t, "start_ts": rec["start_ts"] + 900}, [old]) is None
+
+        # Back in signal already driving, its gear sent again: the 0.6 km since
+        # a minute ago were this drive's.
+        from datetime import datetime as _dtm, timedelta as _td, timezone as _tz
+        mi_at = lambda d: (_dtm.now(_tz.utc) + _td(seconds=d)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        routes._LIVE_MEM.pop(vin, None)
+        routes._live_mem_fold(vin, mi_at(-70), {"Gear": "ShiftStateP", "VehicleSpeed": 0.0,
+                                                "Odometer": 100.0 / mi, "EnergyRemaining": 40.0})
+        routes._live_mem_fold(vin, mi_at(-10), {"Gear": "ShiftStateD", "VehicleSpeed": 40.0 / mi,
+                                                "Odometer": 100.6 / mi, "EnergyRemaining": 39.9})
+        assert routes._LIVE_MEM[vin]["_go"]["odo_km"] == pytest.approx(100.0, abs=0.001)
+
+        # Signal lost leaving as well: ground it may have driven unheard is
+        # kept as this drive's, never thrown away.
+        _, go, trip = _morning_after_a_lost_arrival(vin, unseen=60)
+        assert trip["distance_km"] >= 4.3
+    finally:
+        routes._LIVE_MEM.pop(vin, None)
+        routes._LIVE_DONE.clear()
+        routes._LIVE_SIGN_SEEN.pop(vin, None)
+
+
 def test_a_saved_trip_takes_lives_power_summed_energy_for_the_same_drive():
     """Live sums the pack's power second by second, as the car's trip meter
     does, and matched the car within 1% on 2 November; the saved trip, the
@@ -14071,7 +14163,7 @@ def test_per_trip_wh_per_km_is_calibrated_to_the_car_once_readings_agree():
             routes_mod._live_mem_fold(vin, at(0), {"Gear": "ShiftStateP", "VehicleSpeed": 0.0,
                                                    "Odometer": 100.0 / mi, "EnergyRemaining": 60.0})
             routes_mod._live_mem_fold(vin, at(60), {"Gear": "ShiftStateD", "VehicleSpeed": 30.0 / mi,
-                                                    "Odometer": 102.0 / mi, "EnergyRemaining": 59.66})
+                                                    "Odometer": 100.6 / mi, "EnergyRemaining": 59.9})
             live = client.get(f"/api/live?vin={vin}&capacity_kwh=68.3").json()["trip"]
             assert live["wh_per_km"] == round(live["wh_per_km_measured"] * cal["factor"], 1)
             routes_mod._LIVE_MEM.pop(vin, None)

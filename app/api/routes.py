@@ -17148,6 +17148,7 @@ LIVE_ENERGY_ODO_TOL_KM = 0.15    # both ends must meet the saved trip this close
 # the car was turned away by 0.05 kWh.
 LIVE_ENERGY_AGREE_KWH = 0.3
 LIVE_ENERGY_AGREE_FRAC = 0.25
+LIVE_ENERGY_EARLY_FRAC = 0.10    # where Live's start odometer was an old one
 
 
 def _live_finish(vin: str, car: dict, go: dict | None, last_ts: float | None = None) -> None:
@@ -17223,6 +17224,16 @@ def _live_drives_flush(write: bool = True) -> list[dict]:
         return []
 
 
+def _live_started_early(r: dict, t: dict, s0: float) -> bool:
+    """Live's record of the same drive by the clock, its start odometer from
+    before the car had last parked (see _live_check_start; drives kept before
+    that was put right). Its power was summed from setting off all the same."""
+    if t.get("start_ts") is None or r.get("start_ts") is None:
+        return False
+    return (0.0 < s0 - float(r["start_odo"]) <= 1.0
+            and -30.0 <= float(t["start_ts"]) - float(r["start_ts"]) <= 180.0)
+
+
 def _live_energy_for(t: dict, live: list[dict]) -> float | None:
     """Live's energy for a streamed trip, when Live tracked the same drive:
     same car, both odometer ends within LIVE_ENERGY_ODO_TOL_KM, power summed
@@ -17242,15 +17253,20 @@ def _live_energy_for(t: dict, live: list[dict]) -> float | None:
     for r in live:
         try:
             if (r.get("vin") != t.get("vin")
-                    or abs(float(r["start_odo"]) - s0) > LIVE_ENERGY_ODO_TOL_KM
                     or abs(float(r["end_odo"]) - s1) > LIVE_ENERGY_ODO_TOL_KM
                     or float(r.get("cover") or 0.0) < LIVE_ENERGY_MIN_COVER):
                 continue
+            agree = max(LIVE_ENERGY_AGREE_KWH, LIVE_ENERGY_AGREE_FRAC * e_stored)
+            if abs(float(r["start_odo"]) - s0) > LIVE_ENERGY_ODO_TOL_KM:
+                if not _live_started_early(r, t, s0):
+                    continue
+                # Such a record may hold the night's standby too: only where
+                # the two are close.
+                agree = LIVE_ENERGY_EARLY_FRAC * e_stored
             kwh = float(r["kwh"])
         except (KeyError, TypeError, ValueError):
             continue
-        if kwh > 0 and abs(kwh - e_stored) <= max(LIVE_ENERGY_AGREE_KWH,
-                                                   LIVE_ENERGY_AGREE_FRAC * e_stored):
+        if kwh > 0 and abs(kwh - e_stored) <= agree:
             return round(kwh, 3)
     return None
 
@@ -17273,7 +17289,8 @@ def _live_top_for(t: dict, live: list[dict]) -> float | None:
         return None
     for r in live:
         try:
-            if (r.get("vin") == t.get("vin") and abs(float(r["start_odo"]) - s0) <= tol0
+            if (r.get("vin") == t.get("vin")
+                    and (abs(float(r["start_odo"]) - s0) <= tol0 or _live_started_early(r, t, s0))
                     and abs(float(r["end_odo"]) - s1) <= tol1
                     and stored < float(r.get("top") or 0.0) <= 260.0):
                 return round(float(r["top"]), 1)
@@ -17502,6 +17519,58 @@ def _live_note_exit(vin: str, car: dict, ts: float) -> None:
               f"word that the driver left the car arrived late", flush=True)
 
 
+LIVE_START_OLD_SEC = 600.0       # a parked reading older than this is not the start's
+LIVE_START_SOON_SEC = 60.0       # ...and is replaced by one arriving this soon
+LIVE_START_SLACK_KM = 0.05       # odometer steps and speed rounding
+LIVE_UNSEEN_KMH = 40.0           # as fast as a car is taken to go while unheard
+_LIVE_START_FIELDS = {"EnergyRemaining": "energy_kwh", "Soc": "soc",
+                      "RatedRange": "range_km", "BatteryLevel": "battery_level"}
+
+
+def _live_check_start(vin: str, car: dict, fields: dict, snap: dict, prev_t: float,
+                      was_speed: float) -> None:
+    """Hold a drive's start to readings that belong to it.
+
+    A drive starts from the last parked reading. Where the car lost its
+    signal arriving, that reading is from before it had parked: 30 December,
+    #3550, Live counted 4.6 km against the car's own 4.3, the 0.3 km into last
+    night's bay on top of this morning's drive. Wh/km was wrong by as much,
+    and the saved trip could not take Live's energy (its start was 0.3 km
+    away) and read 158 Wh/km against the car's 147.8.
+
+    So the first odometer sent after setting off is held against how far the
+    car can have gone by then, from its own speed; anything over that was
+    driven before."""
+    go = car.get("_go")
+    if go is None or "_far" not in go:
+        return
+    stamp = float(car.get("_t") or 0.0)
+    since = stamp - float(go["ts"])
+    if since > 0.0 and prev_t:
+        dt = max(stamp - max(prev_t, float(go["ts"])), 0.0)
+        kmh = max(was_speed, float(snap.get("speed_kmh") or 0.0))
+        go["_far"] += (max(kmh, LIVE_UNSEEN_KMH) if dt > 10.0 else kmh) * dt / 3600.0
+    for field, key in _LIVE_START_FIELDS.items():
+        # The same for charge and range: a night's standby is not the drive's.
+        if key in go.get("_old", ()) and fields.get(field) is not None:
+            go["_old"].remove(key)
+            if since <= LIVE_START_SOON_SEC and snap.get(key) is not None:
+                go[key] = snap[key]
+    odo, base = snap.get("odo_km"), go.get("odo_km")
+    if fields.get("Odometer") is None or odo is None or base is None or "_odo_ok" in go:
+        if "_odo_ok" in go and (not go.get("_old") or since > LIVE_START_SOON_SEC):
+            for k in ("_far", "_old", "_odo_ok"):
+                go.pop(k, None)
+        return
+    go["_odo_ok"] = True
+    over = float(odo) - float(base) - go["_far"]
+    if over > LIVE_START_SLACK_KM:
+        go["odo_km"] = float(odo) - go["_far"]
+        go.pop("_od", None)
+        print(f"[live] {vin[-6:]} drive start moved on {over:.3f} km: driven before the car last parked",
+              flush=True)
+
+
 def _live_mem_fold_locked(vin: str, created_at, fields: dict) -> None:
     ts = _telemetry_ts(created_at)
     if ts > time.time() + 1800.0:
@@ -17518,6 +17587,8 @@ def _live_mem_fold_locked(vin: str, created_at, fields: dict) -> None:
     # can never overwrite a newer reading of the same field.
     kt = car.setdefault("_kt", {})
     older = bool(ts and ts < float(car.get("_t") or 0.0))
+    was_speed = float(car.get("VehicleSpeed") or 0.0) * sync_mod.MILES_TO_KM
+    was_kt = {f: float(kt.get(f) or 0.0) for f in _LIVE_START_FIELDS}
     for k, v in fields.items():
         if ts and ts < kt.get(k, 0.0):
             continue
@@ -17575,6 +17646,11 @@ def _live_mem_fold_locked(vin: str, created_at, fields: dict) -> None:
     if ts and (seat is False or (isinstance(seat, str) and seat.strip().lower() == "false")):
         _live_note_exit(vin, car, ts)
     if older:
+        go = car.get("_go")
+        if (go and "_far" in go and fields.get("Odometer") is not None and ts <= float(go["ts"])
+                and kt.get("Odometer") == ts):
+            # Read before it set off, delivered after: where the drive began.
+            go["odo_km"] = float(car["Odometer"]) * sync_mod.MILES_TO_KM
         return   # a trailing record: fields merged, the drive logic below is for the newest
     prev_t = float(car.get("_t") or 0.0)
     if ts:
@@ -17657,6 +17733,16 @@ def _live_mem_fold_locked(vin: str, created_at, fields: dict) -> None:
                 car.pop(k, None)
             base = car.get("_park") or {k: snap.get(k) for k in _LIVE_KEYS}
             car["_go"] = {**base, "ts": stamp, "max_speed": speed}
+            # Until the first odometer after it set off: how far it can have
+            # gone by then (see _live_check_start). Opened by the car's own
+            # gear change while standing, it left P this moment. Already
+            # rolling (the car sends its gear again when it reconnects), it
+            # may have been driving unheard since the record before.
+            left_now = fields.get("Gear") is not None and speed <= 10.0
+            quiet = stamp - prev_t if prev_t and not left_now else 0.0
+            car["_go"]["_far"] = LIVE_UNSEEN_KMH * quiet / 3600.0 if quiet > 10.0 else 0.0
+            car["_go"]["_old"] = [k for f, k in _LIVE_START_FIELDS.items()
+                                  if stamp - was_kt[f] > LIVE_START_OLD_SEC]
         elif car.get("_go") is go:
             go["max_speed"] = max(float(go.get("max_speed") or 0.0), speed)
             # A drive that began before a reading was known (the app had just
@@ -17684,6 +17770,7 @@ def _live_mem_fold_locked(vin: str, created_at, fields: dict) -> None:
             for k in ("_exited", "_lastgap", "_stopsnap"):
                 car.pop(k, None)
             car["_park"] = {k: snap.get(k) for k in _LIVE_KEYS}
+    _live_check_start(vin, car, fields, snap, prev_t, was_speed)
     go = car.get("_go")
     if go is not None and raw is not None and car.get("_sign"):
         # The drive's energy as the pack delivered it, summed second by second
@@ -17693,8 +17780,11 @@ def _live_mem_fold_locked(vin: str, created_at, fields: dict) -> None:
         last = go.get("_p")
         if last is None and go.get("e_int") is None:
             # Power began mid-drive: what came before, from the energy reading.
+            # Not where it is there from the start: a parked reading may date
+            # from last night, and the night's standby is not this drive's.
             e0, e1 = go.get("energy_kwh"), snap.get("energy_kwh")
-            go["e_int"] = max(float(e0) - float(e1), 0.0) if e0 is not None and e1 is not None else 0.0
+            go["e_int"] = (max(float(e0) - float(e1), 0.0)
+                           if e0 is not None and e1 is not None and stamp - float(go["ts"]) > 10.0 else 0.0)
         if last and 0.0 < stamp - last[0] <= 10.0:
             go["e_int"] = float(go.get("e_int") or 0.0) + last[1] * (stamp - last[0]) / 3600.0
             go["e_secs"] = float(go.get("e_secs") or 0.0) + (stamp - last[0])
