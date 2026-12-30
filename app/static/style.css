@@ -3568,6 +3568,17 @@ main > .card { max-width: 100%; }
 .gl-mapo-mini:not(.gl-mapo-stack):not(.gl-mapo-last) > b:first-child small { display: block; max-width: 100%; align-self: stretch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gl-mapo-mini:not(.gl-mapo-stack):not(.gl-mapo-last) > b:not(:first-child) { flex: 0 0 auto; margin-left: 6px; }
 
+/* On the narrowest maps the arrival time is never cut (03:4), and a long
+   destination or note stays inside the map. */
+@container (max-width: 170px) {
+  .gl-mapo-mini:not(.gl-mapo-stack):not(.gl-mapo-last) { gap: 2px; padding-inline: 5px; }
+  .gl-mapo-mini:not(.gl-mapo-stack):not(.gl-mapo-last) > b:not(:first-child) { margin-left: 1px; }
+}
+.gl-mapo-stack { max-width: calc(100% - 12px); }
+.gl-mapo-stack > b { max-width: 100%; min-width: 0; }
+.gl-mapo-stack > b small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.gl-map-note { top: auto; bottom: calc(22% + 20px); width: max-content; max-width: calc(100% - 8px); box-sizing: border-box; white-space: normal; text-align: center; }
+
 /* Calmer glow on the Live page's big numbers: the halos are smaller and
    fainter (the colour stays), so a bright screen at night does not glare. */
 .gl-hud-speed { text-shadow: 0 0 12px color-mix(in srgb, currentColor 55%, transparent); }

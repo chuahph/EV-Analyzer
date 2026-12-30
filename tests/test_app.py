@@ -15143,10 +15143,49 @@ def test_live_now_carries_the_gear_as_the_car_sent_it():
         routes_mod._LIVE_MEM.pop(vin, None)
 
 
+def test_live_figures_hold_together_on_a_descent_and_in_the_first_second():
+    """A long descent read 0.00 kWh beside 25.7 Wh/km, and nothing once
+    stopped; a drive's first second read 1800 km/h average and top."""
+    from datetime import datetime as _dtm, timedelta as _td, timezone as _tz
+    from app.api import routes as routes_mod
+
+    vin, mi = "TESTDESCENT00001", 1.609344
+    t0 = _dtm.now(_tz.utc) - _td(seconds=610)
+    fold = lambda d, f: routes_mod._live_mem_fold(vin, (t0 + _td(seconds=d)).strftime("%Y-%m-%dT%H:%M:%SZ"), f)
+    trip = lambda: routes_mod._live_payload(vin, 68.3)["trip"]
+    try:
+        routes_mod._LIVE_MEM.pop(vin, None)
+        fold(-5, {"Gear": "ShiftStateP", "VehicleSpeed": 0.0, "Odometer": 1000 / mi, "EnergyRemaining": 40.0})
+        fold(0, {"Gear": "ShiftStateD", "PackVoltage": 380.0, "PackCurrent": -5.0})
+        for k in range(1, 601):          # 60 s of climbing out, then coasting down
+            f = {"VehicleSpeed": 40 / mi, "PackVoltage": 380.0, "PackCurrent": -20.0 if k < 60 else -0.5}
+            if k % 5 == 0:
+                f["Odometer"] = (1000 + 40 * k / 3600) / mi
+            fold(k, f)
+        t = trip()
+        assert 0 < t["wh_per_km"] < 40
+        assert t["energy_kwh"] == pytest.approx(t["wh_per_km"] * t["distance_km"] / 1000, abs=0.01)
+        fold(601, {"VehicleSpeed": 0.0})
+        assert trip()["wh_per_km"] == pytest.approx(t["wh_per_km"], abs=1)
+
+        routes_mod._LIVE_MEM.pop(vin, None)
+        fold(540, {"Gear": "ShiftStateP", "VehicleSpeed": 0.0, "Odometer": 1000 / mi, "EnergyRemaining": 40.0})
+        fold(600, {"VehicleSpeed": 40 / mi, "Odometer": 1000.5 / mi})
+        fold(601, {"VehicleSpeed": 40 / mi})
+        t = trip()
+        assert t["max_speed_kmh"] == 40.0 and t["avg_speed_kmh"] <= 40.0
+        fold(602, {"PackVoltage": 380.0, "PackCurrent": -20.0})
+        fold(603, {"PackVoltage": 380.0, "PackCurrent": -20.0})
+        assert trip()["wh_per_km"] is None       # 4 Wh/km over the first 0.5 km
+    finally:
+        routes_mod._LIVE_MEM.pop(vin, None)
+
+
 def test_live_now_marks_an_invalid_speed_for_auto_spot():
     """Tesla can follow the last speed with an invalid reading as the car
-    stops: the gauge keeps its speed, speed_inv tells Auto Spot it stands,
-    and the next real speed clears it."""
+    stops: from a crawl the gauge reads 0 (it stood at 4 km/h), at speed it
+    keeps the last one, speed_inv tells Auto Spot it stands, and the next real
+    speed clears it."""
     from datetime import datetime as _dtm, timedelta as _td, timezone as _tz
     from app.api import routes as routes_mod
 
@@ -15159,11 +15198,14 @@ def test_live_now_marks_an_invalid_speed_for_auto_spot():
         assert routes_mod._live_payload(vin, 68.3)["now"]["speed_inv"] is False
         routes_mod._live_mem_fold(vin, at(2), {"VehicleSpeed": {"invalid": True}})
         now = routes_mod._live_payload(vin, 68.3)["now"]
-        assert now["speed_inv"] is True and now["speed_kmh"] > 0
+        assert now["speed_inv"] is True and now["speed_kmh"] == 0.0
         routes_mod._live_mem_fold(vin, at(1), {"VehicleSpeed": 3.0})   # older: ignored
         assert routes_mod._live_payload(vin, 68.3)["now"]["speed_inv"] is True
         routes_mod._live_mem_fold(vin, at(6), {"VehicleSpeed": 10.0})
         assert routes_mod._live_payload(vin, 68.3)["now"]["speed_inv"] is False
+        routes_mod._live_mem_fold(vin, at(7), {"VehicleSpeed": 40.0})
+        routes_mod._live_mem_fold(vin, at(8), {"VehicleSpeed": {"invalid": True}})
+        assert routes_mod._live_payload(vin, 68.3)["now"]["speed_kmh"] > 60
     finally:
         routes_mod._LIVE_MEM.pop(vin, None)
 

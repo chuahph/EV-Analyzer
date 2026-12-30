@@ -18538,6 +18538,12 @@ def _live_payload(vin: str | None, capacity_kwh: float | None) -> dict:
         return {"driving": False, "vin": vin, "trip": None, "now": None,
                 "server_ts": time.time()}
     snap = _live_snapshot(car, ts)
+    # The car sends an invalid speed in place of 0 as it comes to rest, so
+    # its last crawl (4 km/h) stood on the page at every such stop, and Wh/km
+    # was held as if moving. From a crawl it is a stop; at speed, a reading
+    # missed, and the last one stays.
+    if car.get("_spd_inv") and 0.0 < float(snap.get("speed_kmh") or 0.0) <= LIVE_CRAWL_KMH:
+        snap["speed_kmh"] = 0.0
     v, a = car.get("PackVoltage"), car.get("PackCurrent")
     try:
         power = round(float(v) * float(a) / 1000.0, 2) if v is not None and a is not None else None
@@ -18597,7 +18603,8 @@ def _live_payload(vin: str | None, capacity_kwh: float | None) -> dict:
     # drive state and the page must not keep a drive open for it.
     if go and time.time() - ts > LIVE_TRIP_PARK_END_SEC:
         go = None
-    if go and go.get("e_int") is not None and go.get("_p") and snap.get("energy_kwh") is not None:
+    summed = bool(go and go.get("e_int") is not None and go.get("_p") and snap.get("energy_kwh") is not None)
+    if summed:
         # Energy from the summed pack power: it moves every second, where the
         # pack's energy reading moves in 0.02 kWh steps and could hold one
         # Wh/km figure for many seconds at town speeds.
@@ -18605,7 +18612,17 @@ def _live_payload(vin: str | None, capacity_kwh: float | None) -> dict:
         base = 100.0
         go = {**go, "energy_kwh": base}
         snap = {**snap, "energy_kwh": base - max(e_now, 0.0)}
-    trip = sync_mod.live_trip(go, snap, cap, get_settings().drive_min_km) if go else None
+    trip = (sync_mod.live_trip(go, snap, cap, get_settings().drive_min_km, measured=summed)
+            if go else None)
+    if trip:
+        # The top speed is watched every second here. live_trip also takes the
+        # average as a floor for it, for a drive seen once a minute: over a
+        # drive's first seconds, with the odometer a step ahead of the clock,
+        # both read 1800 km/h.
+        top = max(float(go.get("max_speed") or 0.0), float(snap.get("speed_kmh") or 0.0))
+        if top > 0.0:
+            trip["max_speed_kmh"] = round(top, 1)
+            trip["avg_speed_kmh"] = min(trip["avg_speed_kmh"], trip["max_speed_kmh"])
     # Held at the last odometer tick only while moving. Once stopped the car's
     # own Current Drive keeps counting the energy spent standing (a wait in P
     # at 29 C is ~1.5 kW): its Wh/km rose from 183.6 to 226.8 over 11 minutes
@@ -18617,6 +18634,11 @@ def _live_payload(vin: str | None, capacity_kwh: float | None) -> dict:
         if dist >= max(get_settings().drive_min_km, 0.1) and go["_od"][1] > 0:
             trip["wh_per_km"] = round(go["_od"][1] * 1000.0 / dist, 1)
             trip["driving_wh_per_km"] = trip["wh_per_km"]
+    if (trip and summed and trip.get("wh_per_km") is not None and trip["distance_km"] < 1.0
+            and trip["wh_per_km"] < sync_mod.MIN_PLAUSIBLE_WH_PER_KM):
+        # Over a drive's first few hundred metres so low a rate is the
+        # odometer a step ahead of the energy, not a descent.
+        trip["wh_per_km"] = trip["driving_wh_per_km"] = None
     if trip and go and go.get("_p"):
         trip["regen_kwh"] = round(float(go.get("e_regen") or 0.0), 2)
     if trip and _WHKM_CAL.get("factor") and trip.get("wh_per_km") is not None:
@@ -18640,6 +18662,8 @@ def _live_payload(vin: str | None, capacity_kwh: float | None) -> dict:
     return {"driving": trip is not None, "vin": vin, "trip": trip, "now": now,
             "nav": _live_nav(car), "server_ts": round(time.time(), 1)}
 
+
+LIVE_CRAWL_KMH = 10.0
 
 # Pack power older than this is not shown as the car's power now.
 LIVE_POWER_STALE_SEC = 30

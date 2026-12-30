@@ -6888,8 +6888,30 @@ window.addEventListener("orientationchange", glNotchSide);
 window.addEventListener("resize", glNotchSide);
 if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener("change", glNotchSide);
 
+// The Wh/km on screen, moved on toward the newest figure by the time since it
+// was last moved: two thirds of the way in GL_WH_EASE_S, half that
+// once stopped, when the figure is compared with the car's.
+// True while it still has a way to go.
+const GL_WH_EASE_S = 3;
+function glWhEase() {
+  const g = glLiveState, t = Date.now(), dt = Math.max(0, (t - (g.whAt || t)) / 1000);
+  g.whAt = t;
+  if (g.wh == null || g.whTo == null) return false;
+  g.wh += (g.whTo - g.wh) * (1 - Math.exp(-dt / (g.data && g.data.now && g.data.now.speed_kmh === 0 ? GL_WH_EASE_S / 2 : GL_WH_EASE_S)));
+  if (Math.abs(g.whTo - g.wh) < 0.05) g.wh = g.whTo;
+  return g.wh !== g.whTo;
+}
+function glWhPut(L) {
+  if (L && L.trip && glLiveState.wh != null) L.trip.wh_per_km = L.trip.driving_wh_per_km = Math.round(glLiveState.wh * 10) / 10;
+}
+
 // One reading from the server, pushed or polled: fold it into the page.
 function glLiveApply(L) {
+  // An answer asked for before the newest one came in (a slow poll under weak
+  // signal) is older than what is on screen: it put the old speed back. A
+  // server clock set back is no reason to stop listening: a minute at most.
+  const was = glLiveState.data && glLiveState.heard ? glLiveState.data.server_ts : null;
+  if (was && L.server_ts && L.server_ts < was && was - L.server_ts < 60) return;
   const nw = L.now || {};
   // A new drive opens the Cockpit's trip computer on its first page.
   const tripStart = L.trip && L.trip.start_time;
@@ -6912,14 +6934,17 @@ function glLiveApply(L) {
   }
   // Wh/km eased toward each new figure rather than jumped to it: the car's
   // own screen moves slowly, and a figure that leaps with every odometer tick
-  // reads as noise. A new drive starts the average afresh.
+  // reads as noise. A new drive starts the average afresh. Eased by the
+  // clock, and carried on between frames (glWhEase): eased by the frame, a car
+  // that parked and went quiet left the figure stuck part of the way, 137 on
+  // screen against the car's 148 (30 Dec).
   if (L.trip && L.trip.wh_per_km != null) {
     const key = L.trip.start_time;
-    if (glLiveState.whKey !== key || glLiveState.wh == null) { glLiveState.whKey = key; glLiveState.wh = L.trip.wh_per_km; }
-    else glLiveState.wh += (L.trip.wh_per_km - glLiveState.wh) * 0.12;
-    L.trip.wh_per_km = Math.round(glLiveState.wh * 10) / 10;
-    L.trip.driving_wh_per_km = L.trip.wh_per_km;
-  } else if (!L.trip) { glLiveState.wh = null; }
+    glWhEase();
+    glLiveState.whTo = L.trip.wh_per_km;
+    if (glLiveState.whKey !== key || glLiveState.wh == null) { glLiveState.whKey = key; glLiveState.wh = glLiveState.whTo; }
+    glWhPut(L);
+  } else { glLiveState.wh = glLiveState.whTo = null; }
   // Accelerating or slowing: this speed against the one about three seconds ago.
   {
     const now = Date.now(), v = nw.speed_kmh != null ? +nw.speed_kmh : null;
@@ -7040,7 +7065,10 @@ setInterval(() => {
     if (txt && txt.nodeType === 3 && txt.textContent !== glStatusText()) txt.textContent = glStatusText();
   }
   // Nothing comes in, but the clock, the arrival time and the rest still move.
-  if (shown && L && t - glDrawLast > 10000) glLiveDraw();
+  // Wh/km too, until it has reached the car's last figure.
+  const easing = shown && L && L.trip && glLiveState.wh !== glLiveState.whTo;
+  if (easing) { glWhEase(); glWhPut(L); }
+  if (shown && L && (easing || t - glDrawLast > 10000)) glLiveDraw();
 }, 1000);
 
 // Frames can arrive several times a second; one redraw serves them all, at
@@ -7551,8 +7579,9 @@ function glAltPage(skin, c) {
   const dist = t ? t.distance_km : lt && lt.distance_km;
   const mins = t ? t.duration_min : lt && lt.duration_min;
   const avg = t ? t.avg_speed_kmh : lt && lt.avg_speed_kmh;
-  // Just after leaving, before the first kilometre, the trip has no Wh/km yet: the last trip's stands in.
-  const whk = t ? (tw ?? (lt && lt.wh_per_km)) : lt && lt.wh_per_km;
+  // Just after leaving the drive has no Wh/km yet: "—", as on the Cockpit. The last trip's stood in
+  // here, under "this drive", where it read as this one's.
+  const whk = t ? tw : lt && lt.wh_per_km;
   const sub = t ? "this drive" : lt ? "last trip" : "";
   if (skin === 15) {
     // Map: the car on a dark map, the route the car is navigating drawn on
@@ -7928,7 +7957,7 @@ function glNumsView(o, mini, key) {
   const dist = t ? t.distance_km : lt && lt.distance_km;
   const mins = t ? t.duration_min : lt && lt.duration_min;
   const avg = t ? t.avg_speed_kmh : lt && lt.avg_speed_kmh;
-  const whk = t ? (tw ?? (lt && lt.wh_per_km)) : lt && lt.wh_per_km;
+  const whk = t ? tw : lt && lt.wh_per_km;
   const v = (x, dp, fixed) => (x == null ? "—" : n(x, dp, fixed));
   const fig = (val, unit, tone = "") => `<b class="${tone}${glNow(unit)}">${val}<small>${unit}</small></b>`;
   const navBlock = nav ? `<div class="gl-nv-nav">
@@ -8204,7 +8233,7 @@ function renderGlance(d) {
           // its rate to mean something: 0.2 km in, pulling away at 499 Wh/km,
           // it read 122 km against a rated 384 (12 Nov 2026). Until then the
           // car's own rated range shows.
-          rangeHere: nw.energy_kwh != null && twA > 0 && t && +t.distance_km >= GL_RANGE_MIN_KM ? nw.energy_kwh * 1000 / twA : null, n,
+          rangeHere: nw.energy_kwh != null && twA >= GL_RANGE_MIN_WH && t && +t.distance_km >= GL_RANGE_MIN_KM ? nw.energy_kwh * 1000 / twA : null, n,
           // Parked, the last trip's (as its Net kWh beside it): "—" before.
           usedPct: t ? Math.min(100, Math.max(+t.soc_used || 0, lastData && lastData.vehicle && lastData.vehicle.usable_capacity_kwh && t.energy_kwh > 0
             ? t.energy_kwh / lastData.vehicle.usable_capacity_kwh * 100 : 0)) : (lt && lt.soc_used_pct != null ? +lt.soc_used_pct : null),
@@ -8300,7 +8329,7 @@ function renderGlance(d) {
       const twTone = rated && tw ? (tw > rated ? "warn" : "good") : "";
       const odoNow = nw.odo_km ?? (lastData && lastData.vehicle && lastData.vehicle.current_odo_km);
       // How far the energy left would go at this drive's Wh/km.
-      const estRange = nw.energy_kwh != null && tw > 0 ? nw.energy_kwh * 1000 / tw : null;
+      const estRange = nw.energy_kwh != null && tw >= GL_RANGE_MIN_WH ? nw.energy_kwh * 1000 / tw : null;
       // The right side is a small map following the car (the route and the
       // car's arrival figures on it while navigating), the battery bar under
       // it. The drive's Wh/km takes the Max km/h tile's place on the left,
@@ -8882,6 +8911,7 @@ const GL_MAP_SHADE = 0.25;
 const GL_ROUTE_BRIGHT = "#5ea3ff";
 // The least a drive must have covered before its own Wh/km sets the range shown.
 const GL_RANGE_MIN_KM = 2;
+const GL_RANGE_MIN_WH = 60;   // under this is a descent, not a rate to go on at (1300 km at 26 Wh/km)
 function glMapGoogle(host) {
   const g = window.google.maps;
   const mapId = GL_MAP.cfg && GL_MAP.cfg.map_id;

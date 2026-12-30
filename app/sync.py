@@ -874,9 +874,12 @@ def driving_wh_per_km(energy_kwh, distance_km, duration_min, out_temp_c=None,
 ARRIVAL_EST_MAX_KM = GAP_CREEP_MAX_KM
 def live_trip(
     open_trip: dict | None, snap: dict | None, capacity_kwh: float = 75.0,
-    drive_min_km: float = DRIVE_MIN_KM,
+    drive_min_km: float = DRIVE_MIN_KM, measured: bool = False,
 ) -> dict | None:
-    """Progress of the drive in flight — the dashboard's "current drive" view."""
+    """Progress of the drive in flight — the dashboard's "current drive" view.
+
+    ``measured``: the energy is the pack's own power summed over the drive, so
+    a very low figure is a descent, not a range reading refilled mid-drive."""
     if not open_trip or not snap:
         return None
     # A floor, so a DRIVE_MIN_KM of 0 cannot turn the Wh/km guards below into
@@ -909,7 +912,8 @@ def live_trip(
     # the measured energy (fractional range delta) when it's the larger figure.
     # Same contamination guard as completed drives: sub-40 Wh/km over the trip
     # means the range reading was refilled mid-drive — treat energy as unknown.
-    if distance >= drive_min_km and energy_kwh * 1000.0 / distance < MIN_PLAUSIBLE_WH_PER_KM:
+    if (not measured and distance >= drive_min_km
+            and energy_kwh * 1000.0 / distance < MIN_PLAUSIBLE_WH_PER_KM):
         energy_kwh = 0.0
     soc_from_energy = (energy_kwh / capacity_kwh * 100.0) if capacity_kwh else 0.0
     soc_eff = max(soc_used, soc_from_energy)
