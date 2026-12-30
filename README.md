@@ -90,6 +90,9 @@ the box; if the last part fails, the receiver is put back. To go back later:
   both ends, pack power summed over most of it), the trip takes Live's
   power-summed energy instead, which is how the car's own trip meter counts
   and removes the ~0.03 kWh per trip that the stepped reading adds.
+  On the Live page Wh/km shows a dash until the drive has a figure of its own,
+  greys the speed and power when readings are over 5 seconds old, and settles
+  about 10 seconds after parking: compare it with the car's screen then.
   A single trip's Wh/km (Live and Recent Trips) is then calibrated to the
   car's own Current Drive card once five or more car readings
   (`/api/add-car-reading`) agree; the measured figure is kept beside it, and
