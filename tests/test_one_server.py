@@ -421,7 +421,7 @@ def _box(tmp_path, when="never"):
         "git": f'case "$*" in *rev-parse*) echo {"b" * 40};; esac',
         "docker": f'echo "docker-$1" >> {log}',
         "systemctl": f'echo "systemctl-$1" >> {log}',
-        "sleep": ":", "fuser": "exit 1",
+        "sleep": ":", "fuser": "exit 1", "free": "echo Mem: 4096",   # big enough to need no swap
         # The app's status: driving from the start, or once the build is done.
         "curl": f"""case "$*" in *"-K -"*) cat >/dev/null;; esac
           case "$*" in *setup/status*)
@@ -437,7 +437,8 @@ def _box(tmp_path, when="never"):
     def run(*args):
         log.write_text("")
         r = subprocess.run(["bash", str(tmp_path / "ev"), *args], capture_output=True, text=True,
-                           env={**os.environ, "PATH": f"{tmp_path}/bin:{os.environ['PATH']}"})
+                           env={**os.environ, "PATH": f"{tmp_path}/bin:{os.environ['PATH']}",
+                                "SWAPFILE": f"{tmp_path}/swapfile", "FSTAB": f"{tmp_path}/fstab"})
         assert r.returncode == 0, r.stderr
         said = tmp_path / "data" / "update.json"
         return log.read_text().split(), json.loads(said.read_text()) if said.exists() else {}
@@ -487,6 +488,36 @@ def test_the_apps_buttons_reach_the_server(tmp_path, monkeypatch):
     assert run("connect")[1]["state"] == "done"
     ask.write_text("$(touch x); rm")
     assert run("connect")[0] == [] and not ask.exists()
+
+
+def test_one_tap_brings_back_the_swap_a_restart_lost(tmp_path):
+    """An older script made the swap file but never listed it in fstab: after
+    a restart the 1 GB server ran with none, and stopped answering."""
+    run, tab, file = _box(tmp_path), tmp_path / "fstab", tmp_path / "swapfile"
+    for name, body in {
+            "free": "echo Mem: 953",
+            "df": "echo h; echo x x x 9000",
+            "fallocate": 'echo fallocate >> LOG; touch "$3"', "mkswap": "echo mkswap >> LOG",
+            "swapon": 'case "$1" in --show*) cat ON 2>/dev/null;; *) echo swapon >> LOG; echo "$1" > ON;; esac'}.items():
+        f = tmp_path / "bin" / name
+        f.write_text("#!/bin/bash\n" + body.replace("LOG", f"{tmp_path}/log").replace("ON", f"{tmp_path}/on") + "\n")
+        f.chmod(0o755)
+    tab.write_text("LABEL=root / ext4 defaults 0 1\n")
+    file.touch()                                      # there, but off and unlisted
+    (tmp_path / "src/scripts/setup/ev").write_text((tmp_path / "ev").read_text() + "# newer\n")
+    (tmp_path / "data" / "update.request").write_text("update")
+    did, said = run("connect")
+    assert "swapon" in did and "fallocate" not in did and "mkswap" not in did
+    line = f"{file} none swap sw 0 0"
+    assert tab.read_text().splitlines().count(line) == 1 and "LABEL=root" in tab.read_text()
+    assert said["state"] == "done"
+    did, _ = run("refresh")                           # already right: nothing done twice
+    assert "swapon" not in did and tab.read_text().splitlines().count(line) == 1
+    # A server that never had one gets it.
+    file.unlink(); (tmp_path / "on").unlink(); tab.write_text("")
+    did, _ = run("refresh")
+    assert [d for d in did if d in ("fallocate", "mkswap", "swapon")] == ["fallocate", "mkswap", "swapon"]
+    assert line in tab.read_text()
 
 
 def test_new_telemetry_reaches_the_car_from_one_tap(tmp_path):

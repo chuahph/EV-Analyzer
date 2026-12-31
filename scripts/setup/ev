@@ -126,7 +126,7 @@ asked() {   # a button in the app: Update now, Restart app, Restart server
 }
 
 night() {   # the copy of the trips; then the restart Ubuntu asks for after its own updates
-  backup
+  backup; swap || true
   [ -f /var/run/reboot-required ] || return 0
   if driving; then say "restart needed, but the car is being driven: tomorrow"; return 0; fi
   exec 8>/run/ev-update.lock; flock -n 8 || return 0
@@ -136,6 +136,23 @@ night() {   # the copy of the trips; then the restart Ubuntu asks for after its 
   systemctl reboot
 }
 
+swap() {   # 2 GB of spare memory, on now and after every restart
+  # A file made by an older script was never listed in fstab, so the first
+  # restart lost it, and the later setups saw the file and left it at that
+  # (31 Dec 2026: 953 MB, no swap, and the server stopped answering).
+  local file=${SWAPFILE:-/swapfile} tab=${FSTAB:-/etc/fstab}
+  [ "$(free -m | awk '/Mem:/{print $2}')" -lt 2048 ] || return 0
+  if [ ! -f "$file" ]; then
+    [ "$(df -Pm "$(dirname "$file")" | awk 'NR==2{print $4}')" -gt 4096 ] || { say "no room on the disk for swap"; return 0; }
+    fallocate -l 2G "$file" && chmod 600 "$file" && mkswap "$file" >/dev/null || { rm -f "$file"; return 1; }
+  fi
+  if ! swapon --show=NAME --noheadings | grep -qxF "$file"; then
+    chmod 600 "$file"
+    swapon "$file" 2>/dev/null || { mkswap "$file" >/dev/null && swapon "$file"; } || return 1
+    say "swap is on"
+  fi
+  grep -q "^$file[[:space:]]" "$tab" || printf '\n%s none swap sw 0 0\n' "$file" >> "$tab"
+}
 refresh() {   # this file, its timers and the car's scripts, from the version fetched last
   local f
   bash -n "$SRC/scripts/setup/ev"; python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$SRC/scripts/telemetry/bridge.py"
@@ -161,6 +178,7 @@ refresh() {   # this file, its timers and the car's scripts, from the version fe
       fi
     fi
   fi
+  swap || say "swap could not be turned on: carrying on"
   timers
   f=$(cut -c1-7 "$ETC/running" 2>/dev/null || true)
   tell update.json done "Now on version ${f:-unknown}."
@@ -244,7 +262,7 @@ set_extra() {   # ev set NAME=VALUE ...: optional settings, kept across re-insta
 case "${1:-status}" in
   install) h=$(git -C "$SRC" rev-parse HEAD); build "$h"; start "$h"; healthy ;;
   update)  update "${2:-}" ;;
-  timers)  timers; [ -f "$DATA/update.json" ] || tell update.json ready "" ;;
+  timers)  swap || true; timers; [ -f "$DATA/update.json" ] || tell update.json ready "" ;;
   refresh) refresh ;;
   night)   night ;;
   set)     shift; set_extra "$@" ;;
