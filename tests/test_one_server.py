@@ -520,6 +520,24 @@ def test_one_tap_brings_back_the_swap_a_restart_lost(tmp_path):
     assert line in tab.read_text()
 
 
+def test_one_tap_turns_googles_ops_agent_off_once(tmp_path):
+    run, ctl = _box(tmp_path), tmp_path / "bin" / "systemctl"
+    (tmp_path / "bin/free").write_text("#!/bin/bash\necho Mem: 953\n")
+    (tmp_path / "bin/swapon").write_text(f"#!/bin/bash\necho {tmp_path}/swapfile\n")
+    (tmp_path / "bin/swapon").chmod(0o755)
+    (tmp_path / "swapfile").touch()
+
+    def agent(there):
+        ctl.write_text(f"""#!/bin/bash
+echo "$*" | tr ' ' '_' >> {tmp_path}/log
+case "$*" in is-enabled*ops-agent*) exit {0 if there else 1};; esac""")
+        return [x for x in run("refresh")[0] if "ops-agent" in x and "is-enabled" not in x]
+    assert agent(False) == []                         # a server without it
+    off = agent(True)
+    assert off == ["disable_--now_google-cloud-ops-agent.service", "stop_google-cloud-ops-agent*"]
+    assert agent(True) == []                          # turned on again by hand: left on
+
+
 def test_new_telemetry_reaches_the_car_from_one_tap(tmp_path):
     """A field added to what the car sends: Update now fetches the new list and
     sends it to the car, with nothing typed on the server."""

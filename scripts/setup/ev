@@ -153,6 +153,17 @@ swap() {   # 2 GB of spare memory, on now and after every restart
   fi
   grep -q "^$file[[:space:]]" "$tab" || printf '\n%s none swap sw 0 0\n' "$file" >> "$tab"
 }
+ops_agent_off() {   # Google's own monitoring: an eighth of a 1 GB server, unused by the app
+  # Off, not removed: sudo systemctl enable --now google-cloud-ops-agent
+  # brings it back. Done once, so one turned on again by hand stays on.
+  [ ! -f "$ETC/ops-agent-off" ] || return 0
+  [ "$(free -m | awk '/Mem:/{print $2}')" -lt 2048 ] || return 0
+  systemctl is-enabled -q google-cloud-ops-agent.service 2>/dev/null || return 0
+  systemctl disable --now google-cloud-ops-agent.service >/dev/null 2>&1 || return 1
+  systemctl stop 'google-cloud-ops-agent*' >/dev/null 2>&1 || true   # its helpers
+  : > "$ETC/ops-agent-off"
+  say "Google's Ops Agent is off"
+}
 refresh() {   # this file, its timers and the car's scripts, from the version fetched last
   local f
   bash -n "$SRC/scripts/setup/ev"; python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$SRC/scripts/telemetry/bridge.py"
@@ -179,6 +190,7 @@ refresh() {   # this file, its timers and the car's scripts, from the version fe
     fi
   fi
   swap || say "swap could not be turned on: carrying on"
+  ops_agent_off || say "Google's Ops Agent could not be turned off: carrying on"
   timers
   f=$(cut -c1-7 "$ETC/running" 2>/dev/null || true)
   tell update.json done "Now on version ${f:-unknown}."
