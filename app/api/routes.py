@@ -1105,6 +1105,19 @@ def _label_from_google_geocode(data: dict) -> tuple[str, str]:
     return label[:120], area[:120]
 
 
+# How long the request now being answered may still spend on naming places
+# (a moment on the monotonic clock; unset: no limit). A dashboard load waits
+# for nobody's map service: what is not named in time is saved by its
+# coordinates and named by the 30-minute check.
+_GEO_UNTIL = threading.local()
+SUMMARY_GEO_SEC = 1.5
+
+
+def _geo_time_left() -> float:
+    until = getattr(_GEO_UNTIL, "at", None)
+    return 4.0 if until is None else min(4.0, until - time.monotonic())
+
+
 def _google_reverse_geocode(lat: str, lon: str, api_key: str) -> tuple[str, str] | None:
     """(label, area) via Google's Geocoding API, or None on any failure/miss
     — the caller falls back to Nominatim, so a bad key or an exhausted quota
@@ -1115,7 +1128,7 @@ def _google_reverse_geocode(lat: str, lon: str, api_key: str) -> tuple[str, str]
         resp = httpx.get(
             "https://maps.googleapis.com/maps/api/geocode/json",
             params={"latlng": f"{lat},{lon}", "key": api_key},
-            timeout=4.0,
+            timeout=max(0.2, _geo_time_left()),
         )
         resp.raise_for_status()
         data = resp.json()
@@ -1490,6 +1503,8 @@ def _place_and_area(coords: str, session: Session | None = None) -> tuple[str, s
     if nearby:
         _PLACE_CACHE[coords] = nearby
         return nearby
+    if _geo_time_left() < 0.2:
+        return coords, coords
     lat, lon = (p.strip() for p in coords.split(",", 1))
     google_key = get_settings().google_maps_api_key
     google_result = _google_reverse_geocode(lat, lon, google_key) if google_key else None
@@ -1500,6 +1515,8 @@ def _place_and_area(coords: str, session: Session | None = None) -> tuple[str, s
     else:
         global _last_nominatim_at
         wait = _NOMINATIM_MIN_INTERVAL_SEC - (time.monotonic() - _last_nominatim_at)
+        if _geo_time_left() < max(wait, 0.0) + 0.2:
+            return coords, coords
         if wait > 0:
             time.sleep(wait)
         _last_nominatim_at = time.monotonic()
@@ -1514,7 +1531,7 @@ def _place_and_area(coords: str, session: Session | None = None) -> tuple[str, s
                     "zoom": 18, "addressdetails": 1, "namedetails": 1,
                 },
                 headers={"User-Agent": "ev-analyzer/0.1"},
-                timeout=4.0,
+                timeout=max(0.2, _geo_time_left()),
             )
             resp.raise_for_status()
             label, area = _label_from_geocode(resp.json())
@@ -14246,6 +14263,7 @@ def summary(
     #
     # Swallowed entirely. A settle that fails costs one late trip; a summary
     # that raises costs the whole page.
+    _GEO_UNTIL.at = time.monotonic() + SUMMARY_GEO_SEC
     try:
         # Settle first, then promote REGARDLESS of whether this call is what
         # closed anything.
@@ -14285,6 +14303,8 @@ def summary(
         # can raise here when a dashboard load races the ingest.
         session.rollback()
         _record_promote_result(session, "summary", exc)
+    finally:
+        _GEO_UNTIL.at = None
     _mark("settle")
 
     settings = get_settings()

@@ -10,7 +10,7 @@
  *   - app.js?v=<build>     -> the kept copy at once: that address never changes
  *   - other assets         -> cache-first, fall back to network
  */
-const CACHE = "ev-analyzer-v623"; // bump to invalidate cached assets on update
+const CACHE = "ev-analyzer-v624"; // bump to invalidate cached assets on update
 const HOME = new URL("./", self.registration ? self.registration.scope : self.location).href;
 const PAGE_WAIT_MS = 3000, ASSET_WAIT_MS = 10000, DATA_WAIT_MS = 4000, SUMMARY_WAIT_MS = 8000;
 // Once one request has had no answer in time, the next ones wait only this
@@ -18,6 +18,15 @@ const PAGE_WAIT_MS = 3000, ASSET_WAIT_MS = 10000, DATA_WAIT_MS = 4000, SUMMARY_W
 // otherwise add up, page, car, figures.
 const WEAK_WAIT_MS = 1000, WEAK_FOR_MS = 30000;
 let weakAt = 0;
+// An answer that came after the page was given its kept copy. The page is told
+// (ev-late), asks again, and is given that answer at once.
+const LATE_MS = 15000, lateAt = new Map();
+// Requests still waited for after the kept copy was given. Asked again within
+// JOIN_MS, the same one is waited for: a second would only queue behind it in
+// the browser and add to what a slow server has to do. Older, it is replaced.
+const JOIN_MS = 10000, pending = new Map();
+const tell = (type, url) => self.clients.matchAll({ type: "window", includeUncontrolled: true })
+  .then((all) => { for (const c of all) c.postMessage({ type, path: url.pathname, url: url.href }); }).catch(() => {});
 
 // The page and its scripts are fetched before this version takes over, so the
 // app opens with no signal straight after an update too. A failed download
@@ -82,17 +91,32 @@ function isAppAsset(url) {
 }
 const isBuild = (url) => /^[0-9a-f]{7,40}$/.test(url.searchParams.get("v") || "");
 
-// A kept copy, marked as one so the page can say so.
-function kept(r) {
+// A kept copy, marked as one so the page can say so: "wait" while the answer
+// may still come, "1" when it failed.
+function kept(r, how = "1") {
   const headers = new Headers(r.headers);
-  headers.set("x-ev-kept", "1");
+  headers.set("x-ev-kept", how);
   return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
 }
 
 async function networkFirst(event, url) {
   const { request } = event, cache = await caches.open(CACHE);
   const page = request.mode === "navigate", asset = isAppAsset(url);
+  const late = lateAt.get(url.href);
+  lateAt.delete(url.href);
+  if (late && Date.now() - late < LATE_MS) {
+    const r = await cache.match(request, { ignoreVary: true });
+    if (r) return r;
+  }
+  const before = pending.get(url.href);
+  if (before) {
+    const r = Date.now() - before.at < JOIN_MS && await cache.match(request, { ignoreVary: true });
+    if (r && pending.get(url.href) === before) return kept(r, "wait");
+    if (pending.get(url.href) === before) { pending.delete(url.href); before.ctl.abort(); }
+  }
   const ctl = new AbortController();
+  let gaveKept = false, mine = null;
+  const over = () => { const was = mine && pending.get(url.href) === mine; if (was) pending.delete(url.href); return was; };
   const net = (page ? fetch(request) : fetch(request, { signal: ctl.signal })).then(async (fresh) => {
     if (fresh.status === 200) {
       const copy = fresh.clone();
@@ -102,7 +126,12 @@ async function networkFirst(event, url) {
     }
     return fresh;
   });
-  event.waitUntil(net.catch(() => {}));       // a late answer is still kept
+  event.waitUntil(net.then((r) => {           // a late answer is still kept
+    if (!gaveKept || !over()) return;
+    weakAt = 0;
+    if (r.status === 200) { lateAt.set(url.href, Date.now()); return tell("ev-late", url); }
+    return tell("ev-none", url);
+  }, () => (gaveKept && over() ? tell("ev-none", url) : undefined)));
   let cached = await cache.match(request, { ignoreVary: true });
   if (!cached && (asset || (page && url.origin + url.pathname === HOME))) cached = await cache.match(request, { ignoreSearch: true, ignoreVary: true });
   const may = cached && (page || asset || isKeptData(url));
@@ -111,7 +140,13 @@ async function networkFirst(event, url) {
     const got = await (may ? Promise.race([net, new Promise((ok) => setTimeout(ok, wait, null))]) : net);
     // Given up on after a while more: requests that hang use up the few
     // connections a browser opens, and hold up the ones after the signal is back.
-    if (got) weakAt = 0; else { weakAt = Date.now(); setTimeout(() => ctl.abort(), 15000); }
+    if (got) weakAt = 0;
+    else {
+      gaveKept = true; weakAt = Date.now();
+      pending.set(url.href, mine = { at: weakAt, ctl });
+      setTimeout(() => ctl.abort(), url.pathname.endsWith("/summary") ? 30000 : 15000);
+      return kept(cached, "wait");
+    }
     if (got && !(may && got.status >= 502 && got.status <= 504)) return got;
     return kept(cached);
   } catch (err) {

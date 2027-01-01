@@ -421,7 +421,7 @@ def _box(tmp_path, when="never"):
         "git": f'case "$*" in *rev-parse*) echo {"b" * 40};; esac',
         "docker": f'echo "docker-$1" >> {log}',
         "systemctl": f'echo "systemctl-$1" >> {log}',
-        "sleep": ":", "fuser": "exit 1", "free": "echo Mem: 4096",   # big enough to need no swap
+        "sleep": ":", "fuser": "exit 1", "sysctl": ":", "free": "echo Mem: 4096",   # big enough to need no swap
         # The app's status: driving from the start, or once the build is done.
         "curl": f"""case "$*" in *"-K -"*) cat >/dev/null;; esac
           case "$*" in *setup/status*)
@@ -438,7 +438,7 @@ def _box(tmp_path, when="never"):
         log.write_text("")
         r = subprocess.run(["bash", str(tmp_path / "ev"), *args], capture_output=True, text=True,
                            env={**os.environ, "PATH": f"{tmp_path}/bin:{os.environ['PATH']}",
-                                "SWAPFILE": f"{tmp_path}/swapfile", "FSTAB": f"{tmp_path}/fstab"})
+                                "SWAPFILE": f"{tmp_path}/swapfile", "SYSCTL_CONF": f"{tmp_path}/sysctl.conf", "FSTAB": f"{tmp_path}/fstab"})
         assert r.returncode == 0, r.stderr
         said = tmp_path / "data" / "update.json"
         return log.read_text().split(), json.loads(said.read_text()) if said.exists() else {}
@@ -516,6 +516,8 @@ def test_one_tap_brings_back_the_swap_a_restart_lost(tmp_path):
     # A server that never had one gets it.
     file.unlink(); (tmp_path / "on").unlink(); tab.write_text("")
     did, _ = run("refresh")
+    # And it is for the busy moments: the app stays in memory.
+    assert "docker-update" in did and "vm.swappiness = 10" in (tmp_path / "sysctl.conf").read_text()
     assert [d for d in did if d in ("fallocate", "mkswap", "swapon")] == ["fallocate", "mkswap", "swapon"]
     assert line in tab.read_text()
 

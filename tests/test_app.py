@@ -15889,3 +15889,33 @@ def test_the_owners_photo_of_the_car(seeded):
         assert client.delete("/api/car-photo").status_code == 200
         assert client.get("/api/vehicles").json()[0]["photo"] is None
         assert client.get(second).status_code == 404
+
+
+def test_a_dashboard_load_does_not_wait_for_the_map_service(monkeypatch):
+    """A new place is named while the page waits only as long as its budget;
+    after that it is saved by its coordinates for the 30-minute check."""
+    import time
+
+    from app.api import routes
+
+    asked = []
+
+    def slow(url, **kw):
+        asked.append(kw["timeout"])
+        raise routes.httpx.ReadTimeout("slow")
+
+    monkeypatch.setattr(routes.httpx, "get", slow)
+    monkeypatch.setattr(routes, "_geo_resting", lambda who: False)
+    monkeypatch.setattr(routes, "_geo_failed", lambda who: None)
+    monkeypatch.setattr(routes, "_PLACE_CACHE", {})
+    monkeypatch.setattr(routes, "_last_nominatim_at", 0.0)
+    here = "1.2345, 101.2345"
+    monkeypatch.setattr(routes._GEO_UNTIL, "at", time.monotonic() + 1.5, raising=False)
+    assert routes._place_and_area(here) == (here, here)
+    assert len(asked) == 1 and asked[0] <= 1.5
+    routes._GEO_UNTIL.at = time.monotonic() - 1           # spent: not asked at all
+    assert routes._place_and_area(here) == (here, here) and len(asked) == 1
+    routes._GEO_UNTIL.at = None                           # anyone else: as before
+    monkeypatch.setattr(routes, "_last_nominatim_at", 0.0)
+    routes._place_and_area(here)
+    assert asked[1] == 4.0

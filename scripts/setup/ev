@@ -13,7 +13,7 @@
 set -euo pipefail
 ETC=/etc/ev-analyzer SRC=/opt/ev-analyzer DATA=/var/lib/ev-analyzer LIB=/usr/local/lib/ev-analyzer
 TOOLS=(02-configure-vehicle.sh bridge.py)
-IMG=ev-analyzer NAME=ev-app LOCAL=http://127.0.0.1:8000
+IMG=ev-analyzer NAME=ev-app LOCAL=http://127.0.0.1:8000 MEM=700m
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo: sudo ev $*" >&2; exit 1; }
 say() { printf '%s  %s\n' "$(date '+%F %T')" "$*"; }
 
@@ -28,7 +28,7 @@ healthy() {   # up to 150 s: a first start creates the database, on a small serv
 build() { docker build -q -t "$IMG:$1" "$SRC" >/dev/null; }
 start() {   # start <commit>
   docker rm -f "$NAME" >/dev/null 2>&1 || true
-  docker run -d --name "$NAME" --restart unless-stopped \
+  docker run -d --name "$NAME" --restart unless-stopped --memory "$MEM" --memory-swap "$MEM" \
     -p 127.0.0.1:8000:8000 --env-file "$ETC/app.env" -e GITHUB_SHA="$1" \
     -v "$DATA":/app/data --user 1000:1000 --cap-drop ALL \
     --security-opt no-new-privileges --log-opt max-size=10m --log-opt max-file=3 \
@@ -153,6 +153,15 @@ swap() {   # 2 GB of spare memory, on now and after every restart
   fi
   grep -q "^$file[[:space:]]" "$tab" || printf '\n%s none swap sw 0 0\n' "$file" >> "$tab"
 }
+steady() {   # the swap is for the busy moments, not for an app that is only waiting
+  # The free server's disk is slow: with the usual setting Linux moved the
+  # quiet app out to it, and the next look at the dashboard waited for it to
+  # come back (1 Jan 2027). The app itself stays in memory.
+  local conf=${SYSCTL_CONF:-/etc/sysctl.d/90-ev-analyzer.conf}
+  echo "vm.swappiness = 10" > "$conf"
+  sysctl -q -p "$conf" >/dev/null 2>&1 || true
+  docker update --memory "$MEM" --memory-swap "$MEM" "$NAME" >/dev/null 2>&1 || true
+}
 ops_agent_off() {   # Google's own monitoring: an eighth of a 1 GB server, unused by the app
   # Off, not removed: sudo systemctl enable --now google-cloud-ops-agent
   # brings it back. Done once, so one turned on again by hand stays on.
@@ -190,6 +199,7 @@ refresh() {   # this file, its timers and the car's scripts, from the version fe
     fi
   fi
   swap || say "swap could not be turned on: carrying on"
+  steady
   ops_agent_off || say "Google's Ops Agent could not be turned off: carrying on"
   timers
   f=$(cut -c1-7 "$ETC/running" 2>/dev/null || true)
@@ -274,7 +284,7 @@ set_extra() {   # ev set NAME=VALUE ...: optional settings, kept across re-insta
 case "${1:-status}" in
   install) h=$(git -C "$SRC" rev-parse HEAD); build "$h"; start "$h"; healthy ;;
   update)  update "${2:-}" ;;
-  timers)  swap || true; timers; [ -f "$DATA/update.json" ] || tell update.json ready "" ;;
+  timers)  swap || true; steady; timers; [ -f "$DATA/update.json" ] || tell update.json ready "" ;;
   refresh) refresh ;;
   night)   night ;;
   set)     shift; set_extra "$@" ;;

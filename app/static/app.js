@@ -5838,6 +5838,17 @@ function loadNote(msg, retry) {
   el.querySelector("button").classList.toggle("hidden", !retry);
 }
 document.querySelector("#load-note button")?.addEventListener("click", () => load());
+// The service worker gave the kept figures because the answer was slow: it says
+// when the answer has come (drawn at once, no second wait) or will not.
+let loadWeak = null, lateSeen = 0;
+if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => {
+  const m = e.data || {};
+  if (m.path !== "/api/summary") return;
+  if (m.type === "ev-late") lateSeen = Date.now();      // may come while the kept ones are being drawn
+  if (!loadWeak || document.body.classList.contains("view-home")) return;
+  if (m.type === "ev-late") { loadWeak = null; load(); }
+  else if (m.type === "ev-none") loadWeak();
+});
 window.addEventListener("online", () => {
   const b = document.querySelector("#load-note:not(.hidden) button:not(.hidden)");
   if (b && !document.body.classList.contains("view-home")) load();
@@ -5863,7 +5874,7 @@ async function load() {
   document.body.classList.toggle("reloading", !!lastData);
   const slow = setTimeout(() => { if (seq === loadSeq) loadNote("Loading…"); }, 700);
   const ctl = new AbortController(), limit = setTimeout(() => ctl.abort(), LOAD_TIMEOUT_MS);
-  let staleAt = 0;
+  let staleAt = 0, waiting = false;
   try {
     let d, mode;
     if (STATIC_MODE) {
@@ -5883,6 +5894,7 @@ async function load() {
       // kept, which looked like today's figures: its own date tells.
       const at = Date.parse(res.headers.get("date") || "");
       if (res.headers.has("x-ev-kept") || (at && Date.now() - at > 10 * 60000)) staleAt = at || Date.now();
+      waiting = res.headers.get("x-ev-kept") === "wait" && navigator.onLine !== false;
       // The summary is what settles and saves a trip that ended out of
       // signal, so anything that must cover the same trips (the driving
       // matrix) reads after it, and again whenever the trips it saw change.
@@ -5987,10 +5999,20 @@ async function load() {
       try { draw(); } catch (err) { broken.push(what); console.error("render " + what, err); }
     }
     if (staleAt) {
-      loadNote(`${navigator.onLine === false ? "No connection" : "Weak or no connection"}: figures from ${footerDateFmt.format(staleAt)} ${hhmm(new Date(staleAt))}`, true);
-      setTimeout(() => { if (seq === loadSeq && !document.hidden && !document.body.classList.contains("view-home")) load(); }, 30000);
+      const from = `figures from ${footerDateFmt.format(staleAt)} ${hhmm(new Date(staleAt))}`;
+      let again = 0;
+      loadWeak = () => {
+        if (seq !== loadSeq) return;
+        loadNote(`${navigator.onLine === false ? "No connection" : "No answer from the server"}: ${from}`, true);
+        clearTimeout(again);
+        again = setTimeout(() => { if (seq === loadSeq && !document.hidden && !document.body.classList.contains("view-home")) load(); }, 30000);
+      };
+      // Only slow so far: the answer is put in by itself when it comes (see
+      // ev-late), so nothing is wrong yet and there is nothing to tap.
+      if (waiting && lateSeen > lastLoadAt) { loadWeak = null; setTimeout(load); }
+      else if (waiting) { loadNote(`Updating… ${from}`); setTimeout(loadWeak, 32000); } else loadWeak();
     }
-    else loadNote(broken.length ? `Could not draw: ${broken.join(", ")}` : "", broken.length > 0);
+    else loadWeak = null, loadNote(broken.length ? `Could not draw: ${broken.join(", ")}` : "", broken.length > 0);
 
     const now = new Date();
     const windowText = d.window_label || `${d.window_days}-day window`;
