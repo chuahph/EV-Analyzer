@@ -444,8 +444,7 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
                   <strong>Maps JavaScript API</strong> (untick everything else in the list).</li>
                 <li><strong>Application restrictions → Websites</strong> → add
                   <code>https://&lt;your-app&gt;/*</code> — your own address, e.g.
-                  <code>https://&lt;yourdomain&gt;/*</code>, and your <code>…onrender.com</code>
-                  address too if you use it. Keep the <code>/*</code> at the end. <strong>Create</strong>, and
+                  <code>https://&lt;yourdomain&gt;/*</code>. Keep the <code>/*</code> at the end. <strong>Create</strong>, and
                   copy the key (it starts <code>AIza…</code>).</li>
               </ol>
               <p><strong>C · Create a Map ID (the map turns with the car)</strong></p>
@@ -497,30 +496,6 @@ Make up a passcode for your app (6 or more): <b>BlueCar-2468</b></pre></div>
         and use <strong>📁 Load EV Data</strong> — it analyses on your phone, no hosting needed.
         The steps above are only for <em>automatic</em>, always-on logging.
       </p>
-
-      <details class="guide-old">
-        <summary>Your copy still runs on Render? Move it to one server (about 30 minutes)</summary>
-          <p>The app and your trips move onto the Google server your car already sends to. After that
-            you no longer need Render, Supabase or cron-job.org. Your web name, Tesla app and the car's
-            key stay the same. <strong>Park the car first.</strong></p>
-          <ol>
-            <li>Tap <strong>Export all data</strong>, and take a screenshot of your records in Cloudflare
-              (your web name → DNS → Records).</li>
-            <li>In Google Cloud open <strong>Compute Engine → VM instances → SSH</strong> on your server and type:
-              <pre class="gs-pre">curl https://&lt;your-app&gt;/move | sudo bash</pre></li>
-            <li>On your phone open <code>https://&lt;your-app&gt;/allow</code> and tap <strong>Allow</strong>. The
-              server fetches your settings by itself, so there is nothing long to type.</li>
-            <li>Wait for <strong>step 5 of 6</strong>, about 10 minutes. Then, in Cloudflare, delete the
-              <code>@</code> record that points to Render and add: type <strong>A</strong>, name <code>@</code>,
-              the address shown, cloud <strong>grey</strong>. Leave <code>telemetry</code> alone.</li>
-            <li>Wait for <strong>Done</strong>, open your web name and tap <strong>Sign in with Tesla</strong>.</li>
-            <li>In Render, <strong>suspend</strong> the service, and turn off the cron-job.org jobs. Keep Render
-              and Supabase for a week before you delete them.</li>
-          </ol>
-          <p><strong>Window closed?</strong> The work goes on. Open it again and type <code>sudo ev-move</code>.
-            <strong>Changed your mind?</strong> Type <code>sudo ev-move back</code>, put the Cloudflare record
-            back from your screenshot and resume Render.</p>
-      </details>
 
       <div class="modal-actions">
         <button class="btn btn-accent" data-close>Got it</button>

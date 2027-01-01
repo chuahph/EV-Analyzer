@@ -4005,9 +4005,6 @@ body.load-empty #score-banner, body.load-empty #kpis ~ * { display: none !import
 /* Setup Guide: the quick way first, the Render way folded under it. */
 .guide-quick { margin: 0 0 12px; }
 .guide-h { margin: 18px 0 8px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-.guide-old { margin: 18px 0; border-top: 1px solid var(--border); padding-top: 14px; }
-.guide-old > summary { cursor: pointer; color: var(--muted); font-size: 13.5px; font-weight: 600; padding: 6px 0; }
-.guide-old[open] > summary { color: var(--text); margin-bottom: 8px; }
 .gs-paste { display: flex; gap: 8px; align-items: center; margin: 8px 0; padding: 8px 8px 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: rgba(0, 0, 0, .35); }
 .gs-paste code { flex: 1; min-width: 0; padding: 0; background: none; border: 0; overflow-wrap: anywhere; word-break: normal; }
 .gs-paste .btn { flex: none; }
@@ -4021,6 +4018,3 @@ body.load-empty #score-banner, body.load-empty #kpis ~ * { display: none !import
 .gs-table td:not(:first-child) { color: var(--text); }
 .gs-term { margin: 0; font: 11.5px/1.65 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: #c9d3dd; }
 .gs-term b { color: #67e8f9; font-weight: 600; } .gs-term i { color: var(--muted); }
-.guide-old p, .guide-old li { font-size: 13px; line-height: 1.55; color: var(--muted); }
-.guide-old ol { padding-left: 20px; }
-.guide-old .gs-pre { white-space: pre-wrap; overflow-wrap: anywhere; }

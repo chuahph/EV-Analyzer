@@ -16,7 +16,7 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import move_out, one_server
+from . import one_server
 from .api.routes import router as api_router
 from .collector import seed_demo_if_empty
 from .config import get_settings
@@ -142,7 +142,7 @@ BRIDGE_PATH = "/scripts/telemetry/bridge.py"
 # /vm and /car join them: curl running on the receiver box has no passcode
 # cookie, and both serve scripts this public repository already publishes;
 # the bridge they fetch is the same.
-_OPEN_PATHS = {"/login", "/api/health", "/api/ping", TESLA_KEY_PATH, "/vm", "/car", "/move",
+_OPEN_PATHS = {"/login", "/api/health", "/api/ping", TESLA_KEY_PATH, "/vm", "/car",
                BRIDGE_PATH}
 # Reached from another site on purpose: Tesla's sign-in redirects back here.
 # Guarded by its own OAuth state check instead.
@@ -227,10 +227,7 @@ async def _passcode_gate(request: Request, call_next):
                      "/api/fleet-token",
                      # And, on a one-server install, how far the setup is:
                      # whether to send the car its settings yet.
-                     "/api/setup/status",
-                     # And, when an install on Render moves onto that box, its
-                     # settings: only after a tap on /allow (app/move_out.py).
-                     "/api/move/settings")
+                     "/api/setup/status")
         and hmac.compare_digest(
             request.headers.get("x-sync-key") or request.query_params.get("key", ""),
             sync_key)
@@ -383,7 +380,6 @@ def _startup() -> None:
 
 app.include_router(api_router)
 app.include_router(one_server.router)
-app.include_router(move_out.router)
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -518,7 +514,7 @@ def manifest() -> FileResponse:
 
 
 # The two setup scripts and the bridge, served from the code this app is
-# running — the user's own fork, at the commit Render deployed — so a relay is
+# running, so a relay is
 # never built from anyone else's repository or domain. They used to be
 # redirects to the original author's GitHub main, reached through the
 # author's domain: if either lapsed or was taken over, every user's relay
@@ -527,7 +523,7 @@ def manifest() -> FileResponse:
 # Short because the receiver box is set up by TYPING `curl -sL <app>/vm`
 # into Google's SSH-in-browser, which will not reliably paste on iOS.
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts" / "telemetry"
-_SCRIPTS = {"vm": "01-vm-setup.sh", "car": "02-configure-vehicle.sh", "move": "../setup/move.sh"}
+_SCRIPTS = {"vm": "01-vm-setup.sh", "car": "02-configure-vehicle.sh"}
 _HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
@@ -560,12 +556,6 @@ def car_script() -> PlainTextResponse:
     return PlainTextResponse(_script(_SCRIPTS["car"]), media_type="text/x-shellscript")
 
 
-@app.get("/move")
-def move_script() -> PlainTextResponse:
-    """Moves an install on Render onto its receiver box (scripts/setup/move.sh)."""
-    return PlainTextResponse(_script(_SCRIPTS["move"]), media_type="text/x-shellscript")
-
-
 @app.get(BRIDGE_PATH)
 def bridge_script() -> PlainTextResponse:
     return PlainTextResponse(_script("bridge.py"), media_type="text/x-python")
@@ -578,8 +568,8 @@ _PEM_RE = re.compile(
 def _env_public_key(raw: str) -> str | None:
     """The PEM block from TESLA_PUBLIC_KEY, however it was pasted.
 
-    Render's form keeps line breaks, but a key pasted as one line, or with
-    literal backslash-n, arrives as either. Only a well-formed block is
+    A form may keep line breaks, or the key arrive as one line or with literal
+    backslash-n. Only a well-formed block is
     served; anything else falls back to the file.
     """
     text = (raw or "").replace("\\n", "\n").strip()

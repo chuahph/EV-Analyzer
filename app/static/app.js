@@ -5935,8 +5935,7 @@ async function load() {
         // Live mode but never once synced — the cron isn't configured/
         // reaching this app at all, not just stale. Distinct from the
         // "was working, now stopped" case above.
-        setSyncStatus("", "⚠️ No sync data yet — set up your cron job to ping "
-          + "/api/sync, or tap Sync below.", "err");
+        setSyncStatus("", "⚠️ No data from the car yet. Tap Sync, or open /setup to see what is left to do.", "err");
       }
     }
 
@@ -9842,9 +9841,7 @@ document.getElementById("btn-import").addEventListener("click", () => {
   updateResetButton();
 });
 
-// Setup guide: the one-server way, with the older one folded under it (fork → Supabase → Render →
-// Tesla dev app → relay VM → sign in & pair → stream → watchdog cron →
-// install). Pure static content, works offline.
+// Setup guide: the one-server way. Pure static content, works offline.
 document.getElementById("btn-guide")?.addEventListener("click", () =>
   openModal("setup-modal"));
 
@@ -10315,7 +10312,7 @@ function renderLastStatus(ls, note) {
   if (ls.stale) {
     const batt = ls.soc != null ? `🔋 ${Math.round(ls.soc)}% (last known)` : "";
     setSyncStatus(batt, `⚠️ No sync update in over ${relTime(ls.ts).replace(" ago", "")} — `
-      + `check your cron job / Render deploy.${note ? " · " + note : ""}`, "err");
+      + `the server's own check has stopped. Tap Restart app on the first page.${note ? " · " + note : ""}`, "err");
     return;
   }
   const label = {

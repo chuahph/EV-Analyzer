@@ -59,25 +59,6 @@ Afterwards the same line with a word at the end does the upkeep: `map` (add a
 Google map key), `status`, `update`. On the server itself: `sudo ev status`,
 `ev update`, `ev logs`. To install from a fork: `EV_REPO=https://github.com/you/EV-Analyzer bash <(...)`.
 
-### Moving an older install onto one server
-
-Only for a copy whose app still runs on Render, with the receiver on its own box.
-
-In the SSH window of the box the car already streams to:
-
-```bash
-curl https://<your-app>/move | sudo bash
-```
-
-Then open `https://<your-app>/allow` and tap **Allow**: the box fetches the
-app's settings itself, once, so nothing long has to be typed. The work runs on
-its own; if the window closes, `sudo ev-move` shows it again.
-
-It keeps the web name, the Tesla app and the car's key, and copies the history
-(everything but the Tesla sign-in). Nothing changes until the web name points at
-the box; if the last part fails, the receiver is put back. To go back later:
-`sudo ev-move back`.
-
 ## Features
 
 **Data logging**
@@ -507,7 +488,6 @@ on the server's own disk, so there is no database account and no transfer or
 compute allowance to watch. It is [backed up](#automated-backups) every night.
 
 Any SQLAlchemy URL works through `DATABASE_URL`, Postgres included.
-`app/copy_db.py` copies the history of another database into a new, empty one.
 
 Schema changes are applied at boot, additively. A guard the data cannot
 satisfy is declined rather than failed — a unique index that would conflict
@@ -900,10 +880,10 @@ app/
   analysis/
     driving.py  charging.py  efficiency.py  battery.py  service.py
     narrative.py  recommendations.py  __init__.py (stats helpers)
-  one_server.py     The /setup checklist      move_out.py  An old install's settings
+  one_server.py     The /setup checklist
 scripts/setup/
   cloud.sh server.sh  Make the server, install everything on it
-  ev  move.sh         Its upkeep, and moving an older install
+  ev                  Its upkeep
 scripts/telemetry/
   01-vm-setup.sh    Stand up the receiver on a fresh Ubuntu box
   02-configure-vehicle.sh  Sign and send the field config to the car

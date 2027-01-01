@@ -4,8 +4,8 @@
 #
 #   curl -sL https://<your-app>/vm -o v.sh && sudo bash v.sh
 #
-# Served by YOUR app, from the code it is running (your fork, at the commit
-# Render deployed), with your app's address filled in as the default below.
+# Served by YOUR app, from the code it is running (the version
+# installed), with your app's address filled in as the default below.
 # Nothing here is fetched from anyone else's repository or domain.
 #
 # Downloaded rather than piped into bash so the script keeps a usable stdin and

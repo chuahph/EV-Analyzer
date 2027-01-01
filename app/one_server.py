@@ -105,7 +105,7 @@ def _heard_at(session: Session, vin: str) -> float:
 def _arriving_here(session: Session, vin: str, car: dict) -> bool:
     """Whether the car sends to THIS box, for the checklist's last ticks.
 
-    A history copied from another server (app/copy_db.py) brings that server's
+    A history copied from another server brings that server's
     last readings along, which said "the car is sending" about a car that had
     no signal. Only a reading newer than the settings this box sent counts.
     """
